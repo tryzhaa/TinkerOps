@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from routes.auth import Caller, caller_from
 from routes.db import engine, signed_in
 from routes.event_form import EVENT_TYPES, MODES, parse_brief
-from workflow.checklist import seed_checklist
+from workflow.create_event import insert_event
 from workflow.enums import Stage
 
 router = APIRouter()
@@ -51,7 +51,8 @@ ol.stages{{padding-left:1.5rem}} ol.stages li.current{{font-weight:700}}
 ol.stages li.done{{color:#2e7d32}} table{{border-collapse:collapse;width:100%}}
 td,th{{text-align:left;padding:.4rem;border-bottom:1px solid #ddd}}
 </style></head><body>
-<nav><a href="/events">Events</a> · <a href="/events/new">New event</a> ·
+<nav><a href="/events">Events</a> · <a href="/events/command">Describe an event</a>
+· <a href="/events/new">New event (form)</a> ·
 <a href="/inbox">Inbox</a> · <a href="/me">My checklist</a></nav>
 {body}</body></html>"""
     return HTMLResponse(html, status_code=status)
@@ -88,12 +89,13 @@ def _form(
     heading: str = "New event",
     submit: str = "Create event",
     hidden: str = "",
+    notice: str = "",
 ) -> HTMLResponse:
     errors = ""
     if problems:
         items = "".join(f"<li>{escape(p)}</li>" for p in problems)
         errors = f'<div class="errors" role="alert"><ul>{items}</ul></div>'
-    body = f"""<h1>{escape(heading)}</h1>{errors}
+    body = f"""<h1>{escape(heading)}</h1>{notice}{errors}
 <form method="post" action="{action}">{hidden}
 {_field("title", "Title", values)}
 {_select("event_type", "Type", EVENT_TYPES, values)}
@@ -161,35 +163,7 @@ def create_event(
         brief, problems = parse_brief(values, timezone)
         if brief is None:
             return _form(values, problems, status=422)
-        event_id = connection.execute(
-            sa.text("""
-                INSERT INTO events (chapter_id, title, event_type, description, starts_at, ends_at,
-                                    mode, venue_text, online_link, mentor_text,
-                                    target_departments, target_years, budget_amount, trace_id)
-                VALUES (:chapter, :title, CAST(:event_type AS event_type), :description,
-                        :starts_at, :ends_at, CAST(:mode AS event_mode), :venue, :link,
-                        :mentor, :departments, :years, :budget, :trace)
-                RETURNING id
-                """),
-            {
-                "chapter": profile.chapter_id,
-                "title": brief.title,
-                "event_type": brief.event_type,
-                "description": brief.description,
-                "starts_at": brief.starts_at,
-                "ends_at": brief.ends_at,
-                "mode": brief.mode,
-                "venue": brief.venue_text,
-                "link": brief.online_link,
-                "mentor": brief.mentor_text,
-                "departments": brief.target_departments,
-                "years": brief.target_years,
-                "budget": brief.budget_amount,
-                # The root trace for this event's whole run (docs/agents.md, Tracing).
-                "trace": uuid.uuid4().hex,
-            },
-        ).scalar_one()
-        seed_checklist(connection, profile.chapter_id, event_id)
+        event_id = insert_event(connection, profile.chapter_id, brief)
     return RedirectResponse(f"/events/{event_id}", status_code=303)
 
 

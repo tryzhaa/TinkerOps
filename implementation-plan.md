@@ -102,6 +102,8 @@ This is the slice's one genuinely new feature and the **first thing to cut if we
 - The 10 default items from `data-model.md`, with owners, due dates, notes.
 - The one screen volunteers see.
 
+**Status, 2026-12-25 (branch `week-1-foundation`).** Built and tested on a local Postgres 19: the model adapter, command box, planner and default-plan fallback; the brief editor with the stale-artifact confirmation; versioned artifacts, the approval gate, the inbox with separate edit and redraft screens, and the single outbound interface; the 10-item checklist and the volunteer screen; and the command box screen, which falls back to the plain form when no AI is available. 343 tests pass, coverage 95%. **Not done:** the provider decision (needs free-tier keys, so no real model has been called), instantiating an approved plan into task rows, re-planning on a brief change, approval tracing spans, and the planner proposal screen.
+
 **Ships:** you describe an event in a sentence, get a structured brief, correct it, and track a 10-item checklist against it. Useful on its own even with no artifacts yet.
 
 ## Week 3 — Helper and the letter
