@@ -39,7 +39,7 @@ def test_a_job_is_done_and_submitted() -> None:
             return httpx.Response(200, json={"job": job})
         return httpx.Response(200, json={})
 
-    assert work_once(_client(handler), {"render_letter": lambda p: b"%PDF" + p["html"].encode()})
+    assert work_once(_client(handler), {"render_letter": lambda p, _: b"%PDF" + p["html"].encode()})
     assert calls[-1] == ("/helper/jobs/j1/result", b"%PDF<p>x</p>")
 
 
@@ -54,7 +54,7 @@ def test_a_crash_reports_only_the_error_class() -> None:
             )
         return httpx.Response(200, json={})
 
-    def boom(_: dict) -> bytes:
+    def boom(_: dict, __) -> bytes:
         raise RuntimeError("secret page text")
 
     assert work_once(_client(handler), {"render_letter": boom})

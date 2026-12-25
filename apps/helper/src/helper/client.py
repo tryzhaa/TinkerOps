@@ -28,3 +28,9 @@ class HelperClient:
 
     def fail(self, job_id: str, error: str) -> None:
         self._post(f"/helper/jobs/{job_id}/fail", json={"error": error})
+
+    def progress(self, job_id: str) -> None:
+        self._post(f"/helper/jobs/{job_id}/heartbeat")
+
+    def done(self, job_id: str, result: dict[str, Any]) -> None:
+        self._post(f"/helper/jobs/{job_id}/done", json=result)

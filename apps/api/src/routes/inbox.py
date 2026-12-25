@@ -12,7 +12,7 @@ from typing import Annotated
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.engine import Connection
 
 from common.constants import ArtifactKind
@@ -20,12 +20,15 @@ from routes.auth import Caller, caller_from
 from routes.db import as_lead
 from routes.deps import ProviderDep
 from routes.events import _label, _page, _same_origin
+from routes.storage_dep import get_storage
 from workflow import approvals
 from workflow.approvals import ApprovalError
 from workflow.constraints import TEXT_KINDS, check_text
 from workflow.orchestrate import step
 from workflow.plans import label as task_label
+from workflow.portal import label as portal_label
 from workflow.runner import Ctx
+from workflow.storage import Storage
 from workflow.task_catalogue import TaskType, spec
 
 router = APIRouter()
@@ -109,6 +112,18 @@ def _history(connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID,
     return f"<h2>History</h2><table>{head}{items}</table>"
 
 
+_MEDIA = {"letter_pdf": "application/pdf"}
+
+
+def _file_view(approval_id: uuid.UUID, kind: ArtifactKind) -> str:
+    url = f"/approvals/{approval_id}/file"
+    if kind is ArtifactKind.LETTER_PDF:
+        return (
+            f'<p><a href="{url}">Open the PDF</a></p><iframe src="{url}" title="Letter"></iframe>'
+        )
+    return f'<img src="{url}" alt="{escape(_label(kind.value))}" style="max-width:100%">'
+
+
 def _review(
     connection: Connection,
     chapter_id: uuid.UUID,
@@ -119,7 +134,7 @@ def _review(
     row = connection.execute(
         sa.text(
             "SELECT p.status::text AS decision, a.id AS artifact_id, a.event_id, "
-            "a.kind::text AS kind, a.version, a.content, a.created_by, e.title, "
+            "a.kind::text AS kind, a.version, a.content, a.created_by, a.storage_path, e.title, "
             "(a.stale OR a.brief_version < e.brief_version) AS stale "
             "FROM approvals p JOIN artifacts a ON a.id = p.artifact_id "
             "JOIN events e ON e.id = a.event_id WHERE p.id = :p AND p.chapter_id = :c"
@@ -134,6 +149,24 @@ def _review(
         shown = _plan_list(row.content)
     elif kind in TEXT_KINDS:
         shown = f"<pre>{escape(text)}</pre>"
+    elif row.storage_path:
+        shown = _file_view(approval_id, kind)
+    elif kind is ArtifactKind.PORTAL_VALUES:
+        shown = (
+            "<table>"
+            + "".join(
+                f"<tr><th>{escape(portal_label(k))}</th><td>{escape(str(v))}</td></tr>"
+                for k, v in row.content.get("values", {}).items()
+            )
+            + "</table>"
+        )
+    elif kind is ArtifactKind.POSTER_BRIEF:
+        c = row.content
+        shown = (
+            f"<table><tr><th>Layout</th><td>{escape(str(c.get('layout')))}</td></tr>"
+            f"<tr><th>Colour</th><td>{escape(str(c.get('colour')))}</td></tr>"
+            f"<tr><th>Headline</th><td>{escape(str(c.get('headline')))}</td></tr></table>"
+        )
     else:
         shown = f"<pre>{escape(str(row.content))}</pre>"
     notes = []
@@ -302,3 +335,22 @@ def _load(connection: Connection, chapter_id: uuid.UUID, approval_id: uuid.UUID)
         return approvals.load(connection, chapter_id, approval_id)
     except ApprovalError as exc:
         raise HTTPException(status_code=_STATUS.get(exc.code, 422), detail=exc.detail) from exc
+
+
+@router.get("/approvals/{approval_id}/file")
+def approval_file(
+    approval_id: uuid.UUID, caller: CallerDep, storage: Annotated[Storage, Depends(get_storage)]
+) -> Response:
+    """The rendered file behind an approval, for the lead to look at before approving."""
+    with as_lead(caller) as (connection, profile):
+        row = connection.execute(
+            sa.text(
+                "SELECT a.kind::text AS kind, a.storage_path FROM approvals p "
+                "JOIN artifacts a ON a.id = p.artifact_id WHERE p.id = :p AND p.chapter_id = :c"
+            ),
+            {"p": approval_id, "c": profile.chapter_id},
+        ).one_or_none()
+    if row is None or not row.storage_path:
+        raise HTTPException(status_code=404, detail="no file for this approval")
+    media = _MEDIA.get(row.kind, "image/png")
+    return Response(storage.get(row.storage_path), media_type=media)

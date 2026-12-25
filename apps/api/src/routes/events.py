@@ -316,6 +316,8 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
     edit_link = (
         f' · <a href="/events/{event.id}/edit">Edit brief</a>' if profile.role == "lead" else ""
     )
+    if profile.role == "lead" and any(t.name.lower().startswith("portal") for t in tasks):
+        edit_link += f' · <a href="/events/{event.id}/portal">Register by hand</a>'
     helper_html = _helper_notice(helper, waiting)
     plan_html = _plan_status(event.id, plan, profile.role == "lead")
     tasks_html = (

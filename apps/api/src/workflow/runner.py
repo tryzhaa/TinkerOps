@@ -6,6 +6,7 @@ ended up, so no handler can skip the approval gate or the state machine.
 """
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -13,7 +14,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
+from agents.copy import CHANNELS, run_copy_specialist
 from agents.letter import run_letter_specialist
+from agents.poster import run_poster_specialist
 from ai.adapter import Provider, ProviderError
 from ai.fixtures import FixtureProvider
 from common.constants import ArtifactKind
@@ -21,9 +24,12 @@ from observability.redaction import scrub_text
 from workflow import helper_service
 from workflow.approvals import create_version
 from workflow.brief_edit import current_brief
+from workflow.copy_templates import template_copy, when_text, where_text
 from workflow.engine import Task, load_tasks, set_task
 from workflow.enums import TaskStatus
 from workflow.letter import TEMPLATE_ID, base_letter, letter_html
+from workflow.portal import portal_values
+from workflow.poster import default_choice, poster_html
 from workflow.task_catalogue import TaskType
 
 
@@ -33,6 +39,9 @@ class Ctx:
 
     provider: Provider | None = None
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+Handler = Callable[[Connection, uuid.UUID, uuid.UUID, Task, Ctx], None]
 
 
 def _event(connection: Connection, event_id: uuid.UUID) -> Any:
@@ -123,9 +132,206 @@ def render_letter(
     )
 
 
-HANDLERS = {
+def _provider(info: Any, ctx: Ctx) -> Provider | None:
+    return FixtureProvider() if info.is_dry_run else ctx.provider
+
+
+def _facts(brief: dict[str, Any], timezone: str) -> dict[str, Any]:
+    """What an agent may see: the event's facts, with the time already worded by code."""
+    facts = {
+        "title": brief["title"],
+        "event_type": brief["event_type"],
+        "when": when_text(brief, timezone),
+        "where": where_text(brief),
+        "mentor": brief["mentor_text"],
+        "departments": ", ".join(brief["target_departments"]),
+        "years": ", ".join(brief["target_years"]),
+    }
+    if brief.get("description"):
+        facts["extra_details"] = scrub_text(brief["description"])
+    return facts
+
+
+def poster_brief(
+    connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, task: Task, ctx: Ctx
+) -> None:
+    info = _event(connection, event_id)
+    brief = current_brief(connection, event_id, chapter_id)
+    provider = _provider(info, ctx)
+    choice, version = None, None
+    if provider is not None:
+        try:
+            result = run_poster_specialist(provider, _facts(brief, info.timezone))
+            choice, version = result.choice, result.prompt_version
+        except ProviderError:
+            choice = None
+    ai = choice is not None
+    if choice is None:
+        choice = default_choice(brief["event_type"], brief["title"]).as_content()
+    create_version(
+        connection,
+        chapter_id,
+        event_id,
+        ArtifactKind.POSTER_BRIEF,
+        {**choice, "ai": ai},
+        created_by="agent" if ai else "rule",
+        source="agent" if ai else "rule",
+        prompt_version=version if ai else None,
+        task_id=task.id,
+    )
+
+
+def _render_poster(size: str, kind: ArtifactKind) -> Handler:
+    def handler(
+        connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, task: Task, _ctx: Ctx
+    ) -> None:
+        info = _event(connection, event_id)
+        row = connection.execute(
+            sa.text(
+                "SELECT a.content FROM artifacts a JOIN approvals p ON p.artifact_id = a.id "
+                "WHERE a.event_id = :e AND a.kind = 'poster_brief' AND p.status = 'approved' "
+                "AND NOT a.stale ORDER BY a.version DESC LIMIT 1"
+            ),
+            {"e": event_id},
+        ).one_or_none()
+        if row is None:
+            set_task(connection, task.id, TaskStatus.FAILED, last_error="no approved poster brief")
+            return
+        brief = current_brief(connection, event_id, chapter_id)
+        helper_service.enqueue(
+            connection,
+            chapter_id,
+            task.id,
+            "render_poster",
+            {
+                "trace_id": info.trace_id,
+                "event_id": str(event_id),
+                "artifact_kind": kind.value,
+                "format": "png",
+                "size": size,
+                "filename": f"poster-{size}.png",
+                "html": poster_html(brief, row.content, size, info.timezone),
+            },
+        )
+
+    return handler
+
+
+def _prior_copy(connection: Connection, event_id: uuid.UUID, chapter_id: uuid.UUID) -> dict:
+    """Earlier approved copy from this chapter's other events, per channel, newest first."""
+    rows = connection.execute(
+        sa.text(
+            "SELECT a.kind::text AS kind, a.content->>'text' AS text FROM artifacts a "
+            "JOIN approvals p ON p.artifact_id = a.id WHERE a.chapter_id = :c AND a.event_id <> :e "
+            "AND p.status IN ('approved') AND a.kind IN "
+            "('caption_instagram', 'message_whatsapp', 'post_linkedin') "
+            "ORDER BY a.created_at DESC LIMIT 30"
+        ),
+        {"c": chapter_id, "e": event_id},
+    )
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        out.setdefault(CHANNELS[ArtifactKind(row.kind)], []).append(scrub_text(row.text or ""))
+    return out
+
+
+def _copy(kind: ArtifactKind) -> Handler:
+    def handler(
+        connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, task: Task, ctx: Ctx
+    ) -> None:
+        info = _event(connection, event_id)
+        brief = current_brief(connection, event_id, chapter_id)
+        provider = _provider(info, ctx)
+        text, version = None, None
+        if provider is not None:
+            try:
+                result = run_copy_specialist(
+                    provider,
+                    kind,
+                    _facts(brief, info.timezone),
+                    _prior_copy(connection, event_id, chapter_id),
+                )
+                text, version = result.text, result.prompt_version
+            except ProviderError:
+                text = None
+        ai = text is not None
+        if text is None:
+            text = template_copy(kind, brief, info.chapter_name, info.timezone)
+        create_version(
+            connection,
+            chapter_id,
+            event_id,
+            kind,
+            {"text": text, "ai": ai},
+            created_by="agent" if ai else "rule",
+            source="agent" if ai else "rule",
+            prompt_version=version if ai else None,
+            task_id=task.id,
+        )
+
+    return handler
+
+
+def portal_fill(
+    connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, task: Task, _ctx: Ctx
+) -> None:
+    """Stage the registration values for the lead to approve; no AI, and nothing is typed yet."""
+    info = _event(connection, event_id)
+    brief = current_brief(connection, event_id, chapter_id)
+    create_version(
+        connection,
+        chapter_id,
+        event_id,
+        ArtifactKind.PORTAL_VALUES,
+        {"values": portal_values(brief, info.timezone)},
+        created_by="rule",
+        source="rule",
+        task_id=task.id,
+    )
+
+
+def portal_readback(
+    connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, task: Task, _ctx: Ctx
+) -> None:
+    """Hand the approved values to the helper: fill, wait for the lead to submit, read back."""
+    info = _event(connection, event_id)
+    row = connection.execute(
+        sa.text(
+            "SELECT a.content FROM artifacts a JOIN approvals p ON p.artifact_id = a.id "
+            "WHERE a.event_id = :e AND a.kind = 'portal_values' AND p.status = 'approved' "
+            "AND NOT a.stale ORDER BY a.version DESC LIMIT 1"
+        ),
+        {"e": event_id},
+    ).one_or_none()
+    if row is None:
+        set_task(connection, task.id, TaskStatus.FAILED, last_error="no approved portal values")
+        return
+    # The OTP is never part of a payload: the lead types it into the helper's own browser.
+    helper_service.enqueue(
+        connection,
+        chapter_id,
+        task.id,
+        "portal_fill",
+        {
+            "trace_id": info.trace_id,
+            "event_id": str(event_id),
+            "values": row.content["values"],
+        },
+    )
+
+
+HANDLERS: dict[str, Handler] = {
     TaskType.DRAFT_LETTER.value: draft_letter,
     TaskType.RENDER_LETTER.value: render_letter,
+    TaskType.PORTAL_FILL.value: portal_fill,
+    TaskType.PORTAL_READBACK.value: portal_readback,
+    TaskType.POSTER_BRIEF.value: poster_brief,
+    TaskType.RENDER_POSTER_FEED.value: _render_poster("feed", ArtifactKind.POSTER_FEED),
+    TaskType.RENDER_POSTER_STORY.value: _render_poster("story", ArtifactKind.POSTER_STORY),
+    TaskType.RENDER_POSTER_WHATSAPP.value: _render_poster("whatsapp", ArtifactKind.POSTER_WHATSAPP),
+    TaskType.CAPTION_INSTAGRAM.value: _copy(ArtifactKind.CAPTION_INSTAGRAM),
+    TaskType.MESSAGE_WHATSAPP.value: _copy(ArtifactKind.MESSAGE_WHATSAPP),
+    TaskType.POST_LINKEDIN.value: _copy(ArtifactKind.POST_LINKEDIN),
 }
 
 

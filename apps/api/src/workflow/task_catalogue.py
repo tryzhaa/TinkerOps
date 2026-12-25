@@ -97,6 +97,7 @@ CATALOGUE: dict[TaskType, TaskSpec] = {
     TaskType.POSTER_BRIEF: TaskSpec(
         stage=Stage.POSTER_DESIGN,
         kind=TaskKind.AGENT,
+        produces=ArtifactKind.POSTER_BRIEF,
     ),
     TaskType.RENDER_POSTER_FEED: TaskSpec(
         stage=Stage.POSTER_DESIGN,

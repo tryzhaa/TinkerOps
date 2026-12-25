@@ -13,6 +13,7 @@ from routes.db import engine as _engine
 from routes.events import router as events_router
 from routes.helper_api import router as helper_router
 from routes.inbox import router as inbox_router
+from routes.portal import router as portal_router
 from workflow.helper_service import reconcile
 from workflow.tick import run_tick
 
@@ -42,6 +43,7 @@ app.include_router(brief_edit_router)
 app.include_router(inbox_router)
 app.include_router(checklist_router)
 app.include_router(helper_router)
+app.include_router(portal_router)
 
 
 @app.get("/health")

@@ -154,6 +154,75 @@ def complete(
     return artifact_id
 
 
+def touch(connection: Connection, chapter_id: uuid.UUID, job_id: uuid.UUID, now: datetime) -> None:
+    """A sign of life from a long job (the lead may take minutes to enter an OTP)."""
+    changed = connection.execute(
+        sa.text(
+            "UPDATE helper_jobs SET heartbeat_at = :n WHERE id = :j AND chapter_id = :c "
+            "AND status IN ('claimed', 'running')"
+        ),
+        {"n": now, "j": job_id, "c": chapter_id},
+    ).rowcount
+    if not changed:
+        raise LookupError("no such job in progress")
+
+
+def complete_portal(
+    connection: Connection,
+    chapter_id: uuid.UUID,
+    job_id: uuid.UUID,
+    result: dict[str, Any],
+    now: datetime,
+) -> str:
+    """Record what the helper saw after the lead submitted.
+
+    `result` holds only field names that differ, never the values read back, so
+    nothing the portal showed is stored beyond what the lead already approved.
+    """
+    job = connection.execute(
+        sa.text(
+            "SELECT task_id FROM helper_jobs WHERE id = :j AND chapter_id = :c "
+            "AND kind = 'portal_fill' AND status IN ('claimed', 'running') FOR UPDATE"
+        ),
+        {"j": job_id, "c": chapter_id},
+    ).one_or_none()
+    if job is None:
+        raise LookupError("no such job in progress")
+    differs = [str(k) for k in result.get("differs", [])]
+    submitted = bool(result.get("submitted"))
+    clean = {"submitted": submitted, "differs": differs}
+    connection.execute(
+        sa.text(
+            "UPDATE helper_jobs SET status = 'done', finished_at = :n, "
+            "result = CAST(:r AS jsonb) WHERE id = :j"
+        ),
+        {"n": now, "j": job_id, "r": json.dumps(clean)},
+    )
+    if submitted and not differs:
+        set_task(connection, job.task_id, TaskStatus.DONE)
+        return "done"
+    reason = (
+        "the form was not submitted before the helper gave up"
+        if not submitted
+        else "the portal shows different values for: " + ", ".join(differs)
+    )
+    set_task(connection, job.task_id, TaskStatus.NEEDS_HUMAN, last_error=reason)
+    return "needs_human"
+
+
+def done_by_hand(connection: Connection, chapter_id: uuid.UUID, task_id: uuid.UUID) -> None:
+    """The lead registered it themselves: close the task and stop any waiting job."""
+    connection.execute(
+        sa.text(
+            "UPDATE helper_jobs SET status = 'failed', finished_at = now(), "
+            "error = 'done by hand' WHERE task_id = :t AND chapter_id = :c "
+            "AND status IN ('queued', 'claimed', 'running')"
+        ),
+        {"t": task_id, "c": chapter_id},
+    )
+    set_task(connection, task_id, TaskStatus.DONE)
+
+
 def fail(
     connection: Connection,
     chapter_id: uuid.UUID,

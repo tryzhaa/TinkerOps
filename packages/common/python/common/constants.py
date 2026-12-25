@@ -49,6 +49,7 @@ class ArtifactKind(StrEnum):
     PLAN = "plan"
     LETTER_TEXT = "letter_text"
     LETTER_PDF = "letter_pdf"
+    POSTER_BRIEF = "poster_brief"
     POSTER_FEED = "poster_feed"
     POSTER_STORY = "poster_story"
     POSTER_WHATSAPP = "poster_whatsapp"

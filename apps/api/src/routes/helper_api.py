@@ -16,14 +16,11 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from routes.db import engine
+from routes.storage_dep import get_storage
 from workflow import helper_service
-from workflow.storage import Storage, storage_from_env
+from workflow.storage import Storage
 
 router = APIRouter(prefix="/helper")
-
-
-def get_storage() -> Storage:
-    return storage_from_env()
 
 
 def helper_chapter(
@@ -94,6 +91,29 @@ async def fail(job_id: uuid.UUID, request: Request, chapter_id: Chapter) -> dict
         with engine().begin() as connection:
             outcome = helper_service.fail(
                 connection, chapter_id, job_id, str(body.get("error", "failed")), datetime.now(UTC)
+            )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"outcome": outcome}
+
+
+@router.post("/jobs/{job_id}/heartbeat")
+def job_heartbeat(job_id: uuid.UUID, chapter_id: Chapter) -> dict[str, str]:
+    try:
+        with engine().begin() as connection:
+            helper_service.touch(connection, chapter_id, job_id, datetime.now(UTC))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"status": "ok"}
+
+
+@router.post("/jobs/{job_id}/done")
+async def portal_done(job_id: uuid.UUID, request: Request, chapter_id: Chapter) -> dict[str, str]:
+    body = await request.json()
+    try:
+        with engine().begin() as connection:
+            outcome = helper_service.complete_portal(
+                connection, chapter_id, job_id, dict(body), datetime.now(UTC)
             )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

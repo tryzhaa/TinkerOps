@@ -1,11 +1,12 @@
 """The Stage 0 letter end to end: draft, approve, hand to the helper, review the PDF."""
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 
-from routes.helper_api import get_storage
+from routes.storage_dep import get_storage
 from tests.integration.conftest import FORM, cookie
 from workflow.storage import LocalStorage
 
@@ -221,3 +222,203 @@ def test_a_silent_helper_is_requeued_then_failed_and_the_task_follows(
             reconcile(c)
         expected = "blocked_on_helper" if attempt < 2 else "failed"
         assert _tasks(engine, event)["render_letter"] == expected
+
+
+def _pending(engine, event: str) -> dict[str, str]:
+    with engine.connect() as c:
+        return {
+            r.kind: str(r.id)
+            for r in c.execute(
+                sa.text(
+                    "SELECT a.kind::text AS kind, p.id FROM approvals p "
+                    "JOIN artifacts a ON a.id = p.artifact_id "
+                    "WHERE a.event_id = :e AND p.status = 'pending'"
+                ),
+                {"e": event},
+            )
+        }
+
+
+def _drain_helper(client, helper_env) -> int:
+    from helper.client import HelperClient
+    from helper.main import work_once
+
+    helper = HelperClient("http://testserver", TOKEN, http=client)
+    done = 0
+    while work_once(helper):
+        done += 1
+    return done
+
+
+def test_a_dry_run_event_goes_from_brief_to_everything_awaiting_the_lead(
+    client, people, engine, helper_env
+) -> None:
+    event = _create(client, people, dry_run="1")
+    _approve_next(client, event, engine)  # plan
+    pending = _pending(engine, event)
+    assert "letter_text" in pending
+    client.post(f"/approvals/{pending['letter_text']}/approve")
+    pending = _pending(engine, event)
+    assert {"poster_brief", "caption_instagram", "message_whatsapp", "post_linkedin"} <= set(
+        pending
+    )
+    for kind in ("caption_instagram", "message_whatsapp", "post_linkedin"):
+        client.post(f"/approvals/{pending[kind]}/approve")
+    client.post(f"/approvals/{pending['poster_brief']}/approve")
+    tasks = _tasks(engine, event)
+    assert tasks["render_letter"] == tasks["render_poster_feed"] == "blocked_on_helper"
+    assert _drain_helper(client, helper_env) == 4
+    pending = _pending(engine, event)
+    assert {"letter_pdf", "poster_feed", "poster_story", "poster_whatsapp"} == set(pending) - {
+        "portal_values"
+    }
+    for kind, approval in pending.items():
+        if kind != "portal_values":
+            client.post(f"/approvals/{approval}/approve")
+    tasks = _tasks(engine, event)
+    assert tasks["approve_promotion"] == "done" and tasks["render_poster_story"] == "done"
+    # only the portal values wait: they are approved when the lead is at the portal
+    assert set(_pending(engine, event)) == {"portal_values"}
+
+
+def test_the_lead_can_look_at_a_rendered_poster_before_approving(
+    client, people, engine, helper_env
+) -> None:
+    event = _create(client, people, dry_run="1")
+    _approve_next(client, event, engine)
+    client.post(f"/approvals/{_pending(engine, event)['letter_text']}/approve")
+    client.post(f"/approvals/{_pending(engine, event)['poster_brief']}/approve")
+    _drain_helper(client, helper_env)
+    poster = _pending(engine, event)["poster_feed"]
+    assert f"/approvals/{poster}/file" in client.get(f"/approvals/{poster}").text
+    image = client.get(f"/approvals/{poster}/file")
+    assert image.headers["content-type"] == "image/png" and image.content.startswith(b"\x89PNG")
+    brief = _pending(engine, event).get("poster_brief")
+    assert brief is None  # already approved above
+    assert client.get(f"/approvals/{uuid4()}/file").status_code == 404
+
+
+def test_without_a_provider_the_copy_and_poster_come_from_templates(client, people, engine) -> None:
+    event = _create(client, people)
+    _approve_next(client, event, engine)
+    client.post(f"/approvals/{_pending(engine, event)['letter_text']}/approve")
+    pending = _pending(engine, event)
+    page = client.get(f"/approvals/{pending['caption_instagram']}").text
+    assert "Git study jam" in page and "Approve" in page
+    poster = client.get(f"/approvals/{pending['poster_brief']}").text
+    assert "bold-band" in poster and "forest" in poster
+    with engine.connect() as c:
+        sources = {
+            r.kind: r.source
+            for r in c.execute(
+                sa.text(
+                    "SELECT kind::text AS kind, source::text AS source FROM artifacts "
+                    "WHERE event_id = :e"
+                ),
+                {"e": event},
+            )
+        }
+    assert sources["caption_instagram"] == "rule" and sources["poster_brief"] == "rule"
+
+
+def _claim(client, kind: str) -> dict:
+    """Claim jobs in queue order until one of this kind comes up."""
+    while True:
+        job = client.post("/helper/claim", headers=HEADERS).json()["job"]
+        assert job is not None, f"no {kind} job was queued"
+        if job["kind"] == kind:
+            return job
+
+
+def _get_to_portal_values(client, people, engine) -> tuple[str, str]:
+    event = _create(client, people)
+    _approve_next(client, event, engine)
+    client.post(f"/approvals/{_pending(engine, event)['letter_text']}/approve")
+    values = _pending(engine, event)["portal_values"]
+    return event, values
+
+
+def test_the_portal_values_are_shown_for_approval_and_for_copying(client, people, engine) -> None:
+    event, values = _get_to_portal_values(client, people, engine)
+    review = client.get(f"/approvals/{values}").text
+    assert "Event title" in review and "Git study jam" in review and "2099-01-15" in review
+    page = client.get(f"/events/{event}/portal").text
+    assert "not been approved yet" in page and 'value="Lab 2"' in page
+    assert "Register by hand" in client.get(f"/events/{event}").text
+
+
+def test_an_approved_portal_job_that_matches_finishes_the_task(
+    client, people, engine, helper_env
+) -> None:
+    event, values = _get_to_portal_values(client, people, engine)
+    client.post(f"/approvals/{values}/approve")
+    assert _tasks(engine, event)["portal_readback"] == "blocked_on_helper"
+    job = _claim(client, "portal_fill")
+    # the job never carries an OTP, a cookie or a token
+    assert set(job["payload"]) == {"trace_id", "event_id", "values"}
+    assert client.post(f"/helper/jobs/{job['id']}/heartbeat", headers=HEADERS).status_code == 200
+    outcome = client.post(
+        f"/helper/jobs/{job['id']}/done", headers=HEADERS, json={"submitted": True, "differs": []}
+    )
+    assert outcome.json() == {"outcome": "done"}
+    assert _tasks(engine, event)["portal_readback"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("result", "reason"),
+    [
+        ({"submitted": True, "differs": ["venue"]}, "different values for: venue"),
+        ({"submitted": False, "differs": []}, "not submitted"),
+    ],
+)
+def test_a_mismatch_or_missing_submit_needs_the_lead(
+    client, people, engine, helper_env, result, reason
+) -> None:
+    event, values = _get_to_portal_values(client, people, engine)
+    client.post(f"/approvals/{values}/approve")
+    job = _claim(client, "portal_fill")
+    client.post(f"/helper/jobs/{job['id']}/done", headers=HEADERS, json=result)
+    assert _tasks(engine, event)["portal_readback"] == "needs_human"
+    with engine.connect() as c:
+        error = c.execute(
+            sa.text(
+                "SELECT last_error FROM tasks WHERE task_type = 'portal_readback' "
+                "AND event_id = :e"
+            ),
+            {"e": event},
+        ).scalar_one()
+    assert reason in error
+
+
+def test_the_lead_can_register_by_hand_and_the_waiting_job_is_dropped(
+    client, people, engine
+) -> None:
+    event, values = _get_to_portal_values(client, people, engine)
+    client.post(f"/approvals/{values}/approve")
+    assert client.post(f"/events/{event}/portal/done").status_code == 303
+    assert _tasks(engine, event)["portal_readback"] == "done"
+    with engine.connect() as c:
+        job = c.execute(
+            sa.text("SELECT status::text, error FROM helper_jobs WHERE kind = 'portal_fill'")
+        ).one()
+    assert tuple(job) == ("failed", "done by hand")
+    assert client.post(f"/events/{event}/portal/done").status_code == 409
+
+
+def test_job_endpoints_for_an_unknown_job_are_404(client, helper_env) -> None:
+    ghost = uuid4()
+    for path, body in (
+        ("heartbeat", {}),
+        ("done", {"submitted": True}),
+        ("fail", {"error": "x"}),
+        ("result", None),
+    ):
+        reply = (
+            client.post(f"/helper/jobs/{ghost}/{path}", headers=HEADERS, json=body)
+            if body is not None
+            else client.post(f"/helper/jobs/{ghost}/result", headers=HEADERS, content=b"x")
+        )
+        assert reply.status_code == 404
+    assert (
+        client.post(f"/helper/jobs/{ghost}/result", headers=HEADERS, content=b"").status_code == 400
+    )
