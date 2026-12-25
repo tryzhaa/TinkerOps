@@ -30,3 +30,6 @@ e2e/.build
 e2e/.state.json
 test-results
 playwright-report
+
+
+.env.local
