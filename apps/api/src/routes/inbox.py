@@ -18,11 +18,14 @@ from sqlalchemy.engine import Connection
 from common.constants import ArtifactKind
 from routes.auth import Caller, caller_from
 from routes.db import as_lead
+from routes.deps import ProviderDep
 from routes.events import _label, _page, _same_origin
 from workflow import approvals
 from workflow.approvals import ApprovalError
 from workflow.constraints import TEXT_KINDS, check_text
+from workflow.orchestrate import step
 from workflow.plans import label as task_label
+from workflow.runner import Ctx
 from workflow.task_catalogue import TaskType, spec
 
 router = APIRouter()
@@ -184,7 +187,7 @@ def review(approval_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
 
 @router.post("/approvals/{approval_id}/approve", response_model=None)
 def approve(
-    approval_id: uuid.UUID, request: Request, caller: CallerDep
+    approval_id: uuid.UUID, request: Request, caller: CallerDep, provider: ProviderDep
 ) -> HTMLResponse | RedirectResponse:
     _same_origin(request)
     with as_lead(caller) as (connection, profile):
@@ -192,6 +195,15 @@ def approve(
             approvals.approve(connection, profile.chapter_id, approval_id, profile.user_id)
         except ApprovalError as exc:
             return _fail(connection, profile.chapter_id, approval_id, exc)
+        event_id = connection.execute(
+            sa.text(
+                "SELECT a.event_id FROM approvals p JOIN artifacts a ON a.id = p.artifact_id "
+                "WHERE p.id = :p"
+            ),
+            {"p": approval_id},
+        ).scalar_one()
+        # What the approval released (a draft, a render job) is started now.
+        step(connection, profile.chapter_id, event_id, Ctx(provider=provider))
     return RedirectResponse("/inbox", status_code=303)
 
 

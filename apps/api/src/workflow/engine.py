@@ -23,14 +23,20 @@ class Task:
     status: TaskStatus
     kind: TaskKind
     depends_on: tuple[uuid.UUID, ...]
+    task_type: str = ""
 
 
 def load_tasks(connection: Connection, where: str, params: dict[str, Any]) -> list[Task]:
     rows = connection.execute(
-        sa.text(f"SELECT id, status::text s, kind::text k, depends_on FROM tasks WHERE {where}"),
+        sa.text(
+            f"SELECT id, status::text s, kind::text k, depends_on, task_type "
+            f"FROM tasks WHERE {where}"
+        ),
         params,
     )
-    return [Task(r.id, TaskStatus(r.s), TaskKind(r.k), tuple(r.depends_on)) for r in rows]
+    return [
+        Task(r.id, TaskStatus(r.s), TaskKind(r.k), tuple(r.depends_on), r.task_type) for r in rows
+    ]
 
 
 def tasks_for_artifact(connection: Connection, artifact_id: uuid.UUID) -> list[Task]:

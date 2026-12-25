@@ -11,7 +11,9 @@ from routes.checklist import router as checklist_router
 from routes.command_box import router as command_box_router
 from routes.db import engine as _engine
 from routes.events import router as events_router
+from routes.helper_api import router as helper_router
 from routes.inbox import router as inbox_router
+from workflow.helper_service import reconcile
 from workflow.tick import run_tick
 
 
@@ -39,6 +41,7 @@ app.include_router(events_router)
 app.include_router(brief_edit_router)
 app.include_router(inbox_router)
 app.include_router(checklist_router)
+app.include_router(helper_router)
 
 
 @app.get("/health")
@@ -64,4 +67,5 @@ def tick(x_tick_secret: str | None = Header(default=None)) -> dict[str, int]:
         raise HTTPException(status_code=503, detail="database is not configured") from exc
     with engine.begin() as connection:
         result = run_tick(connection, datetime.now(UTC))
+        reconcile(connection)
     return {"helper_jobs_requeued": result.helper_jobs_requeued}

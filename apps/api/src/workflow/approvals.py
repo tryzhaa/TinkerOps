@@ -87,6 +87,7 @@ def create_version(
     prompt_version: str | None = None,
     parent_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
+    storage_path: str | None = None,
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """A new version built from the event's current brief, with a pending approval.
 
@@ -106,13 +107,14 @@ def create_version(
     artifact_id = connection.execute(
         sa.text(
             "INSERT INTO artifacts (chapter_id, event_id, kind, version, parent_artifact_id, "
-            "content, brief_version, created_by, prompt_version, source) VALUES (:c, :e, "
-            "CAST(:k AS artifact_kind), :v, :parent, CAST(:content AS jsonb), :b, :by, :pv, "
-            "CAST(:src AS artifact_source)) RETURNING id"
+            "content, storage_path, brief_version, created_by, prompt_version, source) VALUES "
+            "(:c, :e, CAST(:k AS artifact_kind), :v, :parent, CAST(:content AS jsonb), :sp, :b, "
+            ":by, :pv, CAST(:src AS artifact_source)) RETURNING id"
         ),
         {
             "c": chapter_id, "e": event_id, "k": kind.value, "v": version, "parent": parent_id,
-            "content": json.dumps(content), "b": brief_version, "by": created_by,
+            "content": json.dumps(content), "sp": storage_path, "b": brief_version,
+            "by": created_by,
             "pv": prompt_version, "src": source,
         },
     ).scalar_one()  # fmt: skip

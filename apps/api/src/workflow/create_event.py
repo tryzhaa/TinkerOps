@@ -14,17 +14,23 @@ from workflow.checklist import seed_checklist
 
 
 def insert_event(
-    connection: Connection, chapter_id: uuid.UUID, brief: Brief, *, source: str = "form"
+    connection: Connection,
+    chapter_id: uuid.UUID,
+    brief: Brief,
+    *,
+    source: str = "form",
+    is_dry_run: bool = False,
 ) -> uuid.UUID:
     connection.execute(sa.text("SELECT set_config('app.brief_source', :s, true)"), {"s": source})
     event_id = connection.execute(
         sa.text("""
             INSERT INTO events (chapter_id, title, event_type, description, starts_at, ends_at,
                                 mode, venue_text, online_link, mentor_text,
-                                target_departments, target_years, budget_amount, trace_id)
+                                target_departments, target_years, budget_amount, trace_id,
+                                is_dry_run)
             VALUES (:chapter, :title, CAST(:event_type AS event_type), :description,
                     :starts_at, :ends_at, CAST(:mode AS event_mode), :venue, :link,
-                    :mentor, :departments, :years, :budget, :trace)
+                    :mentor, :departments, :years, :budget, :trace, :dry)
             RETURNING id
             """),
         {
@@ -43,6 +49,7 @@ def insert_event(
             "budget": brief.budget_amount,
             # The root trace for this event's whole run (docs/agents.md, Tracing).
             "trace": uuid.uuid4().hex,
+            "dry": is_dry_run,
         },
     ).scalar_one()
     seed_checklist(connection, chapter_id, event_id)

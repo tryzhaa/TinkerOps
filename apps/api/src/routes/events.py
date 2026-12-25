@@ -20,6 +20,7 @@ from routes.db import engine, signed_in
 from routes.deps import ProviderDep
 from routes.event_form import EVENT_TYPES, MODES, parse_brief
 from routes.plan_step import attach_plan, attach_plan_safely
+from workflow import helper_service
 from workflow.create_event import insert_event
 from workflow.enums import Stage
 
@@ -114,6 +115,7 @@ def _form(
 <label for="description">Description <small>optional</small></label>
 <textarea id="description" name="description" rows="4">
 {escape(values.get("description", ""))}</textarea>
+{_dry_run_box(values)}
 <button type="submit">{escape(submit)}</button>
 </form>"""
     return _page(heading, body, status)
@@ -124,6 +126,31 @@ def _chapter_zone(connection: sa.Connection, chapter_id: uuid.UUID) -> ZoneInfo:
         sa.text("SELECT timezone FROM chapters WHERE id = :c"), {"c": chapter_id}
     ).scalar_one()
     return ZoneInfo(name)
+
+
+def _dry_run_box(values: dict[str, str]) -> str:
+    checked = " checked" if values.get("dry_run") else ""
+    return (
+        f'<label><input type="checkbox" name="dry_run" value="1"{checked}> '
+        "Rehearsal (dry run): no real AI call, nothing sent or published</label>"
+    )
+
+
+_HELPER_TEXT = {
+    "online": "The helper is online and will pick this up.",
+    "offline": "The helper is offline. Open it on your laptop to continue.",
+    "never_seen": "The helper has not connected yet. Start it on your laptop to continue.",
+    "needs_update": "The helper needs updating before it can take jobs.",
+}
+
+
+def _helper_notice(helper: helper_service.HelperState | None, waiting: int) -> str:
+    if helper is None or not waiting:
+        return ""
+    text = _HELPER_TEXT[helper.state]
+    if helper.waiting_too_long:
+        text += " A job has been waiting more than 15 minutes."
+    return f'<p class="notice">Waiting for the helper ({waiting}). {escape(text)}</p>'
 
 
 def _same_origin(request: Request) -> None:
@@ -156,6 +183,7 @@ def create_event(
     years: Annotated[str, Form()] = "",
     budget: Annotated[str, Form()] = "",
     description: Annotated[str, Form()] = "",
+    dry_run: Annotated[str, Form()] = "",
 ) -> HTMLResponse | RedirectResponse:
     _same_origin(request)
     values = {k: v for k, v in locals().items() if k in _FIELDS}
@@ -166,7 +194,7 @@ def create_event(
         brief, problems = parse_brief(values, timezone)
         if brief is None:
             return _form(values, problems, status=422)
-        event_id = insert_event(connection, profile.chapter_id, brief)
+        event_id = insert_event(connection, profile.chapter_id, brief, is_dry_run=bool(dry_run))
     attach_plan_safely(caller, event_id, brief.mode, brief.event_type, provider)
     return RedirectResponse(f"/events/{event_id}", status_code=303)
 
@@ -266,6 +294,18 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
             ),
             {"id": event_id},
         ).one()
+        waiting = (
+            connection.execute(
+                sa.text(
+                    "SELECT count(*) FROM tasks WHERE event_id = :id "
+                    "AND status = 'blocked_on_helper'"
+                ),
+                {"id": event_id},
+            ).scalar_one()
+            if profile.role == "lead"
+            else 0
+        )
+        helper = helper_service.status(connection, profile.chapter_id) if waiting else None
     if event is None:
         raise HTTPException(status_code=404, detail="no such event")
     checklist_link = (
@@ -276,6 +316,7 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
     edit_link = (
         f' · <a href="/events/{event.id}/edit">Edit brief</a>' if profile.role == "lead" else ""
     )
+    helper_html = _helper_notice(helper, waiting)
     plan_html = _plan_status(event.id, plan, profile.role == "lead")
     tasks_html = (
         "<h2>Tasks</h2><table><tr><th>Task</th><th>Status</th></tr>"
@@ -301,6 +342,6 @@ For {escape(", ".join(event.target_departments))}, year {escape(", ".join(event.
 · budget {event.budget_amount}<br>
 Brief version {event.brief_version}{edit_link}<br>
 {checklist_link}</p>
-<h2>Plan</h2>{plan_html}
+{helper_html}<h2>Plan</h2>{plan_html}
 <h2>Stages</h2><ol class="stages" start="0">{stages}</ol>{tasks_html}"""
     return _page(event.title, body)

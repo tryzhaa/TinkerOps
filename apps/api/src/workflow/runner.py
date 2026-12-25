@@ -1,0 +1,148 @@
+"""Runs the tasks the engine hands over: the agent drafts and the helper handoffs.
+
+The engine (`engine.py`) alone decides when a task is ready and is the only writer of
+its status. This module only does the work of a ready task and reports where it
+ended up, so no handler can skip the approval gate or the state machine.
+"""
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection
+
+from agents.letter import run_letter_specialist
+from ai.adapter import Provider, ProviderError
+from ai.fixtures import FixtureProvider
+from common.constants import ArtifactKind
+from observability.redaction import scrub_text
+from workflow import helper_service
+from workflow.approvals import create_version
+from workflow.brief_edit import current_brief
+from workflow.engine import Task, load_tasks, set_task
+from workflow.enums import TaskStatus
+from workflow.letter import TEMPLATE_ID, base_letter, letter_html
+from workflow.task_catalogue import TaskType
+
+
+@dataclass
+class Ctx:
+    """What a handler may use. The provider is None when no AI is configured."""
+
+    provider: Provider | None = None
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+def _event(connection: Connection, event_id: uuid.UUID) -> Any:
+    return connection.execute(
+        sa.text(
+            "SELECT e.trace_id, e.is_dry_run, c.name AS chapter_name, c.timezone "
+            "FROM events e JOIN chapters c ON c.id = e.chapter_id WHERE e.id = :e"
+        ),
+        {"e": event_id},
+    ).one()
+
+
+def draft_letter(
+    connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, task: Task, ctx: Ctx
+) -> None:
+    info = _event(connection, event_id)
+    brief = current_brief(connection, event_id, chapter_id)
+    # The lead's extra details are free text: scrubbed before any model sees it.
+    extra = scrub_text(brief.get("description") or "").strip()
+    provider: Provider | None = FixtureProvider() if info.is_dry_run else ctx.provider
+    body: str | None = None
+    used_ai = False
+    prompt_version: str | None = None
+    if extra and provider is not None:
+        facts = {
+            k: brief[k]
+            for k in ("title", "event_type", "starts_at", "venue_text", "mentor_text")
+            if brief.get(k) is not None
+        }
+        try:
+            result = run_letter_specialist(provider, facts, extra)
+            body, used_ai, prompt_version = (
+                result.body,
+                result.body is not None,
+                result.prompt_version,
+            )
+        except ProviderError:
+            body = None
+    if extra and body is None:
+        # Free tier exhausted or the draft failed its checks: the lead's own words, verbatim.
+        body = extra
+    text = base_letter(brief, info.chapter_name, info.timezone, body)
+    create_version(
+        connection,
+        chapter_id,
+        event_id,
+        ArtifactKind.LETTER_TEXT,
+        {"text": text, "template": TEMPLATE_ID, "ai": used_ai},
+        created_by="agent" if used_ai else "rule",
+        source="agent" if used_ai else "rule",
+        prompt_version=prompt_version,
+        task_id=task.id,
+    )
+
+
+def render_letter(
+    connection: Connection,
+    chapter_id: uuid.UUID,
+    event_id: uuid.UUID,
+    task: Task,
+    ctx: Ctx,  # noqa: ARG001
+) -> None:
+    info = _event(connection, event_id)
+    row = connection.execute(
+        sa.text(
+            "SELECT a.content FROM artifacts a JOIN approvals p ON p.artifact_id = a.id "
+            "WHERE a.event_id = :e AND a.kind = 'letter_text' AND p.status = 'approved' "
+            "AND NOT a.stale ORDER BY a.version DESC LIMIT 1"
+        ),
+        {"e": event_id},
+    ).one_or_none()
+    if row is None:
+        set_task(connection, task.id, TaskStatus.FAILED, last_error="no approved letter text")
+        return
+    helper_service.enqueue(
+        connection,
+        chapter_id,
+        task.id,
+        "render_letter",
+        {
+            "trace_id": info.trace_id,
+            "event_id": str(event_id),
+            "artifact_kind": ArtifactKind.LETTER_PDF.value,
+            "format": "pdf",
+            "filename": "principal-letter.pdf",
+            "html": letter_html(row.content["text"], info.chapter_name),
+        },
+    )
+
+
+HANDLERS = {
+    TaskType.DRAFT_LETTER.value: draft_letter,
+    TaskType.RENDER_LETTER.value: render_letter,
+}
+
+
+def run_ready(connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, ctx: Ctx) -> bool:
+    """Run every ready task that has a handler. Returns whether any ran."""
+    ran = False
+    for task in load_tasks(
+        connection,
+        "event_id = :e AND chapter_id = :c AND status = 'ready' AND task_type = ANY(:t)",
+        {"e": event_id, "c": chapter_id, "t": list(HANDLERS)},
+    ):
+        set_task(connection, task.id, TaskStatus.RUNNING)
+        try:
+            with connection.begin_nested():
+                HANDLERS[task.task_type](connection, chapter_id, event_id, task, ctx)
+        except Exception as error:  # a handler bug must fail its task, not the request
+            # The class name only: the message may carry brief text.
+            set_task(connection, task.id, TaskStatus.FAILED, last_error=type(error).__name__)
+        ran = True
+    return ran
