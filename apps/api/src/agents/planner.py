@@ -37,7 +37,7 @@ class PlanOutcome:
     prompt: Prompt
 
 
-def propose_plan(provider: Provider, mode: EventMode, event_type: EventType) -> PlanOutcome:
+def propose_plan(provider: Provider | None, mode: EventMode, event_type: EventType) -> PlanOutcome:
     prompt = load_prompt("planner")
     # Only mode and type go to the model: no title, mentor or free text.
     brief = json.dumps({"mode": mode.value, "event_type": event_type.value})
@@ -50,6 +50,8 @@ def propose_plan(provider: Provider, mode: EventMode, event_type: EventType) -> 
     def fallback(reason: str) -> PlanOutcome:
         return PlanOutcome(default_plan(mode, event_type), "rule", reason, prompt)
 
+    if provider is None:
+        return fallback("no AI provider is configured")
     try:
         result = generate(provider, messages, schema=PLAN_SCHEMA)
     except ProviderError as exc:

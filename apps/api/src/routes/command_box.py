@@ -17,13 +17,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from agents import draft as drafts
 from agents.command_box import CommandBoxResult, missing_fields, run_command_box
-from ai.adapter import Provider, ProviderError
-from ai.providers import provider_from_env
+from ai.adapter import ProviderError
 from observability.redaction import scrub_text
 from routes.auth import Caller, caller_from
 from routes.db import engine, signed_in
+from routes.deps import ProviderDep, get_provider  # noqa: F401  (re-exported for overrides)
 from routes.event_form import parse_brief
 from routes.events import _chapter_zone, _form, _page, _same_origin
+from routes.plan_step import attach_plan_safely
 from workflow.create_event import insert_event
 from workflow.directory import DbDirectory
 
@@ -47,13 +48,6 @@ _LABELS = {
     "mentor_text": "Mentor", "budget_amount": "Budget",
     "target_departments": "Departments", "target_years": "Years", "description": "Description",
 }  # fmt: skip
-
-
-def get_provider() -> Provider | None:
-    return provider_from_env()
-
-
-ProviderDep = Annotated[Provider | None, Depends(get_provider)]
 
 
 def _require_lead(profile: sa.Row) -> None:
@@ -173,7 +167,10 @@ def _render_result(result: CommandBoxResult, zone: ZoneInfo, redacted: bool) -> 
 
 @router.post("/events/command/create", response_model=None)
 def command_create(
-    request: Request, caller: CallerDep, draft: Annotated[str, Form()] = ""
+    request: Request,
+    caller: CallerDep,
+    provider: ProviderDep,
+    draft: Annotated[str, Form()] = "",
 ) -> HTMLResponse | RedirectResponse:
     _same_origin(request)
     brief = drafts.load(draft)
@@ -186,4 +183,5 @@ def command_create(
             # The draft did not survive the same checks the form applies: show the form.
             return _form(values, problems, status=422)
         event_id = insert_event(connection, profile.chapter_id, parsed, source="command_box")
+    attach_plan_safely(caller, event_id, parsed.mode, parsed.event_type, provider)
     return RedirectResponse(f"/events/{event_id}", status_code=303)

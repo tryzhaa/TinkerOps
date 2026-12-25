@@ -13,10 +13,11 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
-from common.constants import ArtifactKind
+from common.constants import ArtifactKind, EventMode, EventType
 from routes.event_form import Brief
 from workflow.checklist import reschedule
 from workflow.enums import TaskStatus
+from workflow.plans import store_default_plan
 from workflow.staleness import ArtifactRow, Impact, TaskRow, compute_impact
 from workflow.transitions import require_transition
 
@@ -169,6 +170,13 @@ def apply_edit(
             ),
             {"ids": ids, "why": f"voided by brief change to v{new_version}"},
         )
+    if any(a.kind is ArtifactKind.PLAN and a.id in impact.artifact_ids for a in artifacts):
+        # The task set itself may be wrong now (e.g. offline became online), so the lead
+        # is given a fresh plan to approve; nothing new is released until they do.
+        store_default_plan(
+            connection, chapter_id, event_id, EventMode(brief.mode), EventType(brief.event_type),
+            "the event's mode or type changed",
+        )  # fmt: skip
     for task in tasks:
         if task.id in impact.reopened_ids:
             require_transition(task.status, TaskStatus.PENDING)

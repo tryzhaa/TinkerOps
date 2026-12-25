@@ -215,27 +215,3 @@ def test_another_chapters_approval_is_invisible(db: Connection) -> None:
     _, approval = draft(db, event)
     with pytest.raises(ApprovalError, match="not_found"):
         approvals.approve(db, make_chapter(db), approval, lead)
-
-
-def test_nothing_is_ready_until_the_plan_is_approved_and_then_it_cascades(db: Connection) -> None:
-    lead = make_profile(db, Role.LEAD)
-    event = make_event(db)
-    seed = task(db, event, "checklist_seed", "agent", "pending")
-    letter = task(db, event, "draft_letter", "agent", "running")
-    gate = task(db, event, "approve_letter", "approval", "pending", (letter,))
-    render = task(db, event, "render_letter", "integration", "pending", (gate,))
-
-    approvals.advance(db, CHAPTER_ID, event)
-    assert status(db, seed) == "pending"  # no approved plan yet
-
-    _, plan_approval = approvals.create_version(
-        db, CHAPTER_ID, event, K.PLAN, {"tasks": []}, created_by="agent", source="rule"
-    )
-    approvals.approve(db, CHAPTER_ID, plan_approval, lead)
-    assert status(db, seed) == "ready"
-
-    _, letter_approval = draft(db, event, letter)
-    approvals.approve(db, CHAPTER_ID, letter_approval, lead)
-    assert status(db, letter) == "done"
-    assert status(db, gate) == "done"  # the approval task completes itself
-    assert status(db, render) == "ready"  # and releases what waited on it

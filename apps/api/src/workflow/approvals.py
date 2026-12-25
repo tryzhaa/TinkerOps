@@ -18,8 +18,8 @@ from sqlalchemy.engine import Connection
 
 from common.constants import ArtifactKind
 from workflow.constraints import TEXT_KINDS, check_text
-from workflow.enums import TaskKind, TaskStatus
-from workflow.transitions import require_transition, tasks_now_ready
+from workflow.engine import set_task, settle, tasks_for_artifact
+from workflow.enums import TaskStatus
 
 
 class ApprovalError(Exception):
@@ -124,7 +124,7 @@ def create_version(
         {"c": chapter_id, "a": artifact_id, "pv": prompt_version},
     ).scalar_one()
     if task_id is not None:
-        _set_task(connection, task_id, TaskStatus.AWAITING_APPROVAL, artifact_id=artifact_id)
+        set_task(connection, task_id, TaskStatus.AWAITING_APPROVAL, artifact_id=artifact_id)
     return artifact_id, approval_id
 
 
@@ -140,11 +140,15 @@ def approve(
         problems = check_text(pending.kind, text_of(pending.content))
         if problems:
             raise ApprovalError("fails_checks", " ".join(problems))
+    if pending.kind is ArtifactKind.PLAN:
+        _check_plan(connection, pending)
     _decide(connection, approval_id, "approved", lead_id, None)
-    for task in _tasks_for_artifact(connection, pending.artifact_id):
+    if pending.kind is ArtifactKind.PLAN:
+        _instantiate_plan(connection, chapter_id, pending)
+    for task in tasks_for_artifact(connection, pending.artifact_id):
         if task.status is TaskStatus.AWAITING_APPROVAL:
-            _set_task(connection, task.id, TaskStatus.DONE)
-    advance(connection, chapter_id, pending.event_id)
+            set_task(connection, task.id, TaskStatus.DONE)
+    settle(connection, chapter_id, pending.event_id)
 
 
 def request_redraft(
@@ -159,9 +163,9 @@ def request_redraft(
         raise ApprovalError("needs_feedback", "say what should change")
     pending = load(connection, chapter_id, approval_id)
     _decide(connection, approval_id, "changes_requested", lead_id, feedback.strip())
-    for task in _tasks_for_artifact(connection, pending.artifact_id):
+    for task in tasks_for_artifact(connection, pending.artifact_id):
         if task.status is TaskStatus.AWAITING_APPROVAL:
-            _set_task(connection, task.id, TaskStatus.READY)
+            set_task(connection, task.id, TaskStatus.READY)
 
 
 def lead_edit(
@@ -181,7 +185,7 @@ def lead_edit(
         {**pending.content, "text": text.strip()},
         created_by=str(lead_id), source="user", parent_id=pending.artifact_id,
     )  # fmt: skip
-    for task in _tasks_for_artifact(connection, pending.artifact_id):
+    for task in tasks_for_artifact(connection, pending.artifact_id):
         connection.execute(
             sa.text("UPDATE tasks SET artifact_id = :a, updated_at = now() WHERE id = :t"),
             {"a": new_artifact, "t": task.id},
@@ -201,96 +205,9 @@ def reject(
         raise ApprovalError("needs_reason", "say why")
     pending = load(connection, chapter_id, approval_id)
     _decide(connection, approval_id, "rejected", lead_id, reason.strip())
-    for task in _tasks_for_artifact(connection, pending.artifact_id):
+    for task in tasks_for_artifact(connection, pending.artifact_id):
         if task.status is TaskStatus.AWAITING_APPROVAL:
-            _set_task(connection, task.id, TaskStatus.FAILED, last_error=reason.strip())
-
-
-# -- the state machine's steps ------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _Task:
-    id: uuid.UUID
-    status: TaskStatus
-    kind: TaskKind
-    depends_on: tuple[uuid.UUID, ...]
-
-
-def _tasks(connection: Connection, where: str, params: dict[str, Any]) -> list[_Task]:
-    rows = connection.execute(
-        sa.text(f"SELECT id, status::text s, kind::text k, depends_on FROM tasks WHERE {where}"),
-        params,
-    )
-    return [_Task(r.id, TaskStatus(r.s), TaskKind(r.k), tuple(r.depends_on)) for r in rows]
-
-
-def _tasks_for_artifact(connection: Connection, artifact_id: uuid.UUID) -> list[_Task]:
-    return _tasks(connection, "artifact_id = :a", {"a": artifact_id})
-
-
-def _set_task(
-    connection: Connection,
-    task_id: uuid.UUID,
-    target: TaskStatus,
-    *,
-    artifact_id: uuid.UUID | None = None,
-    last_error: str | None = None,
-) -> None:
-    current = TaskStatus(
-        connection.execute(
-            sa.text("SELECT status::text FROM tasks WHERE id = :t FOR UPDATE"), {"t": task_id}
-        ).scalar_one()
-    )
-    require_transition(current, target)
-    connection.execute(
-        sa.text(
-            "UPDATE tasks SET status = CAST(:s AS task_status), "
-            "artifact_id = coalesce(:a, artifact_id), last_error = :err, updated_at = now() "
-            "WHERE id = :t"
-        ),
-        {"s": target.value, "a": artifact_id, "err": last_error, "t": task_id},
-    )
-
-
-def _plan_approved(connection: Connection, event_id: uuid.UUID) -> bool:
-    return bool(
-        connection.execute(
-            sa.text(
-                "SELECT EXISTS (SELECT 1 FROM artifacts a JOIN approvals p ON p.artifact_id = a.id "
-                "JOIN events e ON e.id = a.event_id WHERE a.event_id = :e AND a.kind = 'plan' "
-                "AND p.status = 'approved' AND NOT a.stale AND a.brief_version <= e.brief_version)"
-            ),
-            {"e": event_id},
-        ).scalar_one()
-    )
-
-
-def advance(connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID) -> None:
-    """Make dependants ready; complete approval tasks whose inputs are approved.
-
-    An approval-kind task has nothing left to do once what it depends on is done,
-    because each of those was approved individually: so it completes itself and
-    its own dependants are released in the next pass.
-    """
-    plan_ok = _plan_approved(connection, event_id)
-    while True:
-        tasks = _tasks(
-            connection, "event_id = :e AND chapter_id = :c", {"e": event_id, "c": chapter_id}
-        )
-        by_id = {t.id: t for t in tasks}
-        ready = tasks_now_ready(
-            {t.id: t.status for t in tasks},
-            {t.id: t.depends_on for t in tasks},
-            plan_approved=plan_ok,
-        )
-        if not ready:
-            return
-        for task_id in ready:
-            _set_task(connection, task_id, TaskStatus.READY)
-            if by_id[task_id].kind is TaskKind.APPROVAL:
-                _set_task(connection, task_id, TaskStatus.RUNNING)
-                _set_task(connection, task_id, TaskStatus.DONE)
+            set_task(connection, task.id, TaskStatus.FAILED, last_error=reason.strip())
 
 
 def _decide(
@@ -315,3 +232,19 @@ def _decide(
         ),
         {"u": lead_id, "act": f"approval.{status}", "p": approval_id, "d": json.dumps({})},
     )
+
+
+def _check_plan(connection: Connection, pending: Pending) -> None:
+    from workflow.plan import PlanValidationError
+    from workflow.plans import check_before_approval
+
+    try:
+        check_before_approval(connection, pending.event_id, pending.content)
+    except PlanValidationError as exc:
+        raise ApprovalError("invalid_plan", exc.detail) from exc
+
+
+def _instantiate_plan(connection: Connection, chapter_id: uuid.UUID, pending: Pending) -> None:
+    from workflow.plans import instantiate
+
+    instantiate(connection, chapter_id, pending.event_id, pending.artifact_id, pending.content)
