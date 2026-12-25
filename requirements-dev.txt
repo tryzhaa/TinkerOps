@@ -1,0 +1,10 @@
+# Development and CI tooling, shared across apps. See docs/conventions.md.
+-r apps/api/requirements.txt
+pytest>=8.3
+pytest-cov>=6.0
+pytest-asyncio>=0.24
+black>=24.10
+isort>=5.13
+ruff>=0.8
+pre-commit>=4.0
+playwright>=1.49

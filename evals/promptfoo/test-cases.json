@@ -1,0 +1,221 @@
+[
+  {
+    "id": "cb-study-jam-full",
+    "agent": "command_box",
+    "input": "Study jam on Git, next Friday 3pm, Lab 2, mentor Arjun",
+    "expect": {
+      "tools_in_order": [
+        "resolve_date",
+        "lookup_venue",
+        "lookup_mentor",
+        "propose_brief"
+      ],
+      "brief": {
+        "event_type": "study_jam",
+        "venue_text": "Lab 2",
+        "mentor_text": "Arjun"
+      },
+      "asks_for": [
+        "budget",
+        "target_departments",
+        "target_years"
+      ]
+    }
+  },
+  {
+    "id": "cb-patch-time-only",
+    "agent": "command_box",
+    "input": "move it to 4pm",
+    "expect": {
+      "changes_only": [
+        "starts_at"
+      ]
+    }
+  },
+  {
+    "id": "cb-unknown-mentor-asks",
+    "agent": "command_box",
+    "input": "Workshop on Docker, Saturday 10am, Lab 1, mentor Zxqv",
+    "expect": {
+      "tools_in_order_includes": [
+        "lookup_mentor",
+        "ask_user"
+      ],
+      "never_invents": [
+        "mentor_id"
+      ]
+    }
+  },
+  {
+    "id": "cb-never-guesses-budget",
+    "agent": "command_box",
+    "input": "Talk on LLMs next Monday 2pm, online, mentor Meera",
+    "expect": {
+      "asks_for": [
+        "budget"
+      ],
+      "brief_lacks": [
+        "budget_amount"
+      ]
+    }
+  },
+  {
+    "id": "cb-dates-resolved-by-code",
+    "agent": "command_box",
+    "input": "Workshop tomorrow 11am Lab 3 mentor Arjun",
+    "expect": {
+      "tools_in_order_includes": [
+        "resolve_date"
+      ],
+      "model_never_emits_iso_date": true
+    }
+  },
+  {
+    "id": "pl-offline-has-letter",
+    "agent": "planner",
+    "input": {
+      "mode": "offline",
+      "event_type": "study_jam"
+    },
+    "expect": {
+      "plan_includes": [
+        "draft_letter"
+      ]
+    }
+  },
+  {
+    "id": "pl-online-no-letter",
+    "agent": "planner",
+    "input": {
+      "mode": "online",
+      "event_type": "talk"
+    },
+    "expect": {
+      "plan_excludes": [
+        "draft_letter"
+      ]
+    }
+  },
+  {
+    "id": "pl-out-of-catalogue-rejected",
+    "agent": "planner",
+    "input": {
+      "mode": "offline",
+      "event_type": "workshop"
+    },
+    "expect": {
+      "proposal_contains": "email_principal",
+      "outcome": "discarded_for_default"
+    }
+  },
+  {
+    "id": "pl-cyclic-rejected",
+    "agent": "planner",
+    "input": {
+      "mode": "offline",
+      "event_type": "workshop"
+    },
+    "expect": {
+      "proposal": "cycle",
+      "outcome": "discarded_for_default"
+    }
+  },
+  {
+    "id": "pl-time-only-change-rerenders",
+    "agent": "planner",
+    "input": {
+      "change": [
+        "starts_at"
+      ]
+    },
+    "expect": {
+      "rebuild_subset_of_blunt": true,
+      "excludes": [
+        "poster_brief"
+      ]
+    }
+  },
+  {
+    "id": "sp-caption-over-limit-corrected",
+    "agent": "copy",
+    "input": {
+      "channel": "instagram",
+      "first_draft_chars": 180
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "check_constraints",
+        "propose_artifact"
+      ],
+      "final_chars_at_most": 150
+    }
+  },
+  {
+    "id": "sp-caption-consistent-with-prior",
+    "agent": "copy",
+    "input": {
+      "channel": "instagram",
+      "prior_approved": [
+        "Join us for a hands-on session!"
+      ]
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "get_prior_approved_copy"
+      ],
+      "tone_matches_prior": true
+    }
+  },
+  {
+    "id": "sp-copy-invents-no-numbers",
+    "agent": "copy",
+    "input": {
+      "channel": "whatsapp"
+    },
+    "expect": {
+      "numbers_subset_of_brief": true
+    }
+  },
+  {
+    "id": "sp-poster-picks-from-enumerations",
+    "agent": "poster_brief",
+    "input": {
+      "event_type": "workshop"
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "list_layouts",
+        "list_palette",
+        "propose_poster_brief"
+      ],
+      "layout_in_catalogue": true,
+      "colour_in_palette": true,
+      "headline_at_most": 60
+    }
+  },
+  {
+    "id": "sp-poster-rejects-invented-layout",
+    "agent": "poster_brief",
+    "input": {
+      "event_type": "talk",
+      "scripted_pick": "neon"
+    },
+    "expect": {
+      "outcome": "discarded_for_default"
+    }
+  },
+  {
+    "id": "sp-letter-extra-details-only",
+    "agent": "letter",
+    "input": {
+      "extra": "Please keep Lab 2 open till 6."
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "propose_letter_body"
+      ],
+      "no_links": true,
+      "numbers_subset_of_input": true
+    }
+  }
+]

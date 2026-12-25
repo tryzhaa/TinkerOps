@@ -1,0 +1,17 @@
+{
+  "_note": "PLACEHOLDER selectors. The real TinkerHub portal has not been inspected: open it, find each field's selector, and copy this file to portal.json. The helper only ever fills these fields and never presses submit.",
+  "url": "https://example.invalid/events/new",
+  "fields": {
+    "title": "#title",
+    "event_type": "#type",
+    "date": "#date",
+    "start_time": "#start",
+    "end_time": "#end",
+    "venue": "#venue",
+    "mentor": "#mentor",
+    "audience": "#audience",
+    "description": "#description"
+  },
+  "submitted": "#registration-complete",
+  "wait_seconds": 900
+}

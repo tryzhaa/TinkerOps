@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/__pycache__
+.git
+.env*
+.pytest_cache
+.ruff_cache
+.coverage
+mockups
+docs
+evals
+apps/helper
+apps/api/tests
+**/server/data.json

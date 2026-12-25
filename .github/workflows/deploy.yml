@@ -1,0 +1,83 @@
+# Deploy half of the pipeline (docs/deployment-ops.md). NOT YET RUN: it needs a GCP project,
+# an Artifact Registry repository and a Supabase project, none of which exist yet.
+# Fill the repository variables and secrets named below before the first merge to main.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  SERVICE: tinkerops-api
+  IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT }}/tinkerops/api
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+      - name: Build and push, tagged with the commit
+        run: |
+          docker build -f apps/api/Dockerfile -t "${IMAGE}:${GITHUB_SHA}" .
+          docker push "${IMAGE}:${GITHUB_SHA}"
+
+  migrate:
+    needs: build
+    runs-on: ubuntu-latest
+    # The only irreversible step: held for a manual approval on the `production` environment.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r apps/api/requirements.txt
+      - name: Apply migrations (forward-only)
+        working-directory: apps/api
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: alembic upgrade head
+
+  deploy:
+    needs: migrate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Deploy the new revision
+        run: |
+          gcloud run deploy "${SERVICE}" --region "${REGION}" \
+            --image "${IMAGE}:${GITHUB_SHA}" --quiet
+      - name: Smoke check; roll back to the previous revision if it fails
+        run: |
+          url=$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format 'value(status.url)')
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS "${url}/health" | grep -q '"database":"ok"'; then exit 0; fi
+            sleep 10
+          done
+          previous=$(gcloud run revisions list --service "${SERVICE}" --region "${REGION}" \
+            --format 'value(name)' --limit 2 | tail -1)
+          gcloud run services update-traffic "${SERVICE}" --region "${REGION}" \
+            --to-revisions "${previous}=100"
+          echo "smoke check failed; traffic returned to ${previous}"
+          exit 1
