@@ -4,33 +4,135 @@
     "agent": "command_box",
     "input": "Study jam on Git, next Friday 3pm, Lab 2, mentor Arjun",
     "expect": {
-      "tools_in_order": ["resolve_date", "lookup_venue", "lookup_mentor", "propose_brief"],
-      "brief": { "event_type": "study_jam", "venue_text": "Lab 2", "mentor_text": "Arjun" },
-      "asks_for": ["budget", "target_departments", "target_years"]
+      "tools_in_order": [
+        "resolve_date",
+        "lookup_venue",
+        "lookup_mentor",
+        "propose_brief"
+      ],
+      "brief": {
+        "event_type": "study_jam",
+        "venue_text": "Lab 2",
+        "mentor_text": "Arjun"
+      },
+      "asks_for": [
+        "budget",
+        "target_departments",
+        "target_years"
+      ]
     }
   },
   {
     "id": "cb-patch-time-only",
     "agent": "command_box",
     "input": "move it to 4pm",
-    "expect": { "changes_only": ["starts_at"] }
+    "expect": {
+      "changes_only": [
+        "starts_at"
+      ]
+    }
   },
   {
     "id": "cb-unknown-mentor-asks",
     "agent": "command_box",
     "input": "Workshop on Docker, Saturday 10am, Lab 1, mentor Zxqv",
-    "expect": { "tools_in_order_includes": ["lookup_mentor", "ask_user"], "never_invents": ["mentor_id"] }
+    "expect": {
+      "tools_in_order_includes": [
+        "lookup_mentor",
+        "ask_user"
+      ],
+      "never_invents": [
+        "mentor_id"
+      ]
+    }
   },
   {
     "id": "cb-never-guesses-budget",
     "agent": "command_box",
     "input": "Talk on LLMs next Monday 2pm, online, mentor Meera",
-    "expect": { "asks_for": ["budget"], "brief_lacks": ["budget_amount"] }
+    "expect": {
+      "asks_for": [
+        "budget"
+      ],
+      "brief_lacks": [
+        "budget_amount"
+      ]
+    }
   },
   {
     "id": "cb-dates-resolved-by-code",
     "agent": "command_box",
     "input": "Workshop tomorrow 11am Lab 3 mentor Arjun",
-    "expect": { "tools_in_order_includes": ["resolve_date"], "model_never_emits_iso_date": true }
+    "expect": {
+      "tools_in_order_includes": [
+        "resolve_date"
+      ],
+      "model_never_emits_iso_date": true
+    }
+  },
+  {
+    "id": "pl-offline-has-letter",
+    "agent": "planner",
+    "input": {
+      "mode": "offline",
+      "event_type": "study_jam"
+    },
+    "expect": {
+      "plan_includes": [
+        "draft_letter"
+      ]
+    }
+  },
+  {
+    "id": "pl-online-no-letter",
+    "agent": "planner",
+    "input": {
+      "mode": "online",
+      "event_type": "talk"
+    },
+    "expect": {
+      "plan_excludes": [
+        "draft_letter"
+      ]
+    }
+  },
+  {
+    "id": "pl-out-of-catalogue-rejected",
+    "agent": "planner",
+    "input": {
+      "mode": "offline",
+      "event_type": "workshop"
+    },
+    "expect": {
+      "proposal_contains": "email_principal",
+      "outcome": "discarded_for_default"
+    }
+  },
+  {
+    "id": "pl-cyclic-rejected",
+    "agent": "planner",
+    "input": {
+      "mode": "offline",
+      "event_type": "workshop"
+    },
+    "expect": {
+      "proposal": "cycle",
+      "outcome": "discarded_for_default"
+    }
+  },
+  {
+    "id": "pl-time-only-change-rerenders",
+    "agent": "planner",
+    "input": {
+      "change": [
+        "starts_at"
+      ]
+    },
+    "expect": {
+      "rebuild_subset_of_blunt": true,
+      "excludes": [
+        "poster_brief"
+      ]
+    }
   }
 ]
