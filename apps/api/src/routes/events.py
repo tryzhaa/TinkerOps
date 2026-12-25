@@ -77,13 +77,22 @@ def _select(name: str, label: str, options: tuple[str, ...], values: dict[str, s
     )
 
 
-def _form(values: dict[str, str], problems: list[str], status: int = 200) -> HTMLResponse:
+def _form(
+    values: dict[str, str],
+    problems: list[str],
+    status: int = 200,
+    *,
+    action: str = "/events",
+    heading: str = "New event",
+    submit: str = "Create event",
+    hidden: str = "",
+) -> HTMLResponse:
     errors = ""
     if problems:
         items = "".join(f"<li>{escape(p)}</li>" for p in problems)
         errors = f'<div class="errors" role="alert"><ul>{items}</ul></div>'
-    body = f"""<h1>New event</h1>{errors}
-<form method="post" action="/events">
+    body = f"""<h1>{escape(heading)}</h1>{errors}
+<form method="post" action="{action}">{hidden}
 {_field("title", "Title", values)}
 {_select("event_type", "Type", EVENT_TYPES, values)}
 {_select("mode", "Offline or online", MODES, values)}
@@ -99,9 +108,9 @@ def _form(values: dict[str, str], problems: list[str], status: int = 200) -> HTM
 <label for="description">Description <small>optional</small></label>
 <textarea id="description" name="description" rows="4">
 {escape(values.get("description", ""))}</textarea>
-<button type="submit">Create event</button>
+<button type="submit">{escape(submit)}</button>
 </form>"""
-    return _page("New event", body, status)
+    return _page(heading, body, status)
 
 
 def _chapter_zone(connection: sa.Connection, chapter_id: uuid.UUID) -> ZoneInfo:
@@ -215,6 +224,9 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
         ).one_or_none()
     if event is None:
         raise HTTPException(status_code=404, detail="no such event")
+    edit_link = (
+        f' · <a href="/events/{event.id}/edit">Edit brief</a>' if profile.role == "lead" else ""
+    )
     stages = "".join(
         f'<li class="{"current" if s == event.stage else "done" if s < event.stage else ""}">'
         f"{escape(_label(s.name))}{' (current)' if s == event.stage else ''}</li>"
@@ -226,6 +238,7 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
 <p>{escape(_label(str(event.event_type)))} · {escape(str(event.mode))} · {escape(where or "")}<br>
 {when} ({zone.key}) · mentor {escape(event.mentor_text or "")}<br>
 For {escape(", ".join(event.target_departments))}, year {escape(", ".join(event.target_years))}
-· budget {event.budget_amount}</p>
+· budget {event.budget_amount}<br>
+Brief version {event.brief_version}{edit_link}</p>
 <h2>Stages</h2><ol class="stages" start="0">{stages}</ol>"""
     return _page(event.title, body)

@@ -6,6 +6,7 @@ import sentry_sdk
 from fastapi import FastAPI, Header, HTTPException
 
 from observability.redaction import sentry_before_send
+from routes.brief_edit import router as brief_edit_router
 from routes.db import engine as _engine
 from routes.events import router as events_router
 from workflow.tick import run_tick
@@ -31,6 +32,7 @@ _init_sentry()
 
 app = FastAPI()
 app.include_router(events_router)
+app.include_router(brief_edit_router)
 
 
 @app.get("/health")

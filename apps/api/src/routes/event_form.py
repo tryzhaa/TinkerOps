@@ -48,9 +48,16 @@ def _moment(date: str, time: str, zone: ZoneInfo) -> datetime | None:
 
 
 def parse_brief(
-    fields: dict[str, str], timezone: str, now: datetime | None = None
+    fields: dict[str, str],
+    timezone: str,
+    now: datetime | None = None,
+    keep_start: datetime | None = None,
 ) -> tuple[Brief | None, list[str]]:
-    """Return the brief, or None with every problem found (not just the first)."""
+    """Return the brief, or None with every problem found (not just the first).
+
+    `keep_start` is an existing event's start: leaving it unchanged is fine even if
+    it is now in the past, so a late edit to another field is not blocked.
+    """
     problems: list[str] = []
 
     def get(name: str) -> str:
@@ -72,7 +79,7 @@ def parse_brief(
     starts_at = _moment(get("date"), get("start_time"), zone)
     if starts_at is None:
         problems.append("Enter a start date and time.")
-    elif starts_at < (now or datetime.now(UTC)):
+    elif starts_at < (now or datetime.now(UTC)) and starts_at != keep_start:
         problems.append("The start is in the past.")
 
     ends_at = None
