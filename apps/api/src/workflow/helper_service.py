@@ -14,6 +14,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
+from workflow import spans
 from workflow.approvals import create_version
 from workflow.engine import load_tasks, set_task, settle
 from workflow.enums import TaskStatus
@@ -106,6 +107,9 @@ def claim(connection: Connection, chapter_id: uuid.UUID, now: datetime) -> dict[
     if job is None:
         return None
     set_task(connection, job.task_id, TaskStatus.RUNNING)
+    spans.helper_event(
+        job.payload, "helper_job", job_kind=job.kind, state="claimed", attempt=job.attempts
+    )
     return {"id": str(job.id), "kind": job.kind, "payload": job.payload, "attempts": job.attempts}
 
 
@@ -151,6 +155,7 @@ def complete(
         ),
         {"n": now, "j": job_id, "r": json.dumps({"artifact_id": str(artifact_id)})},
     )
+    spans.helper_event(payload, "helper_job", job_kind=job.kind, state="done")
     return artifact_id
 
 
@@ -234,7 +239,7 @@ def fail(
     """Record a failed attempt: retry later, or fail the task once attempts are used."""
     job = connection.execute(
         sa.text(
-            "SELECT task_id, attempts FROM helper_jobs WHERE id = :j AND chapter_id = :c "
+            "SELECT task_id, attempts, payload FROM helper_jobs WHERE id = :j AND chapter_id = :c "
             "AND status IN ('claimed', 'running') FOR UPDATE"
         ),
         {"j": job_id, "c": chapter_id},
@@ -252,6 +257,7 @@ def fail(
             {"n": now, "e": short, "j": job_id},
         )
         set_task(connection, job.task_id, TaskStatus.FAILED, last_error=short)
+        spans.helper_event(job.payload, "helper_job", state="failed", attempt=job.attempts)
         return "failed"
     connection.execute(
         sa.text(
@@ -261,6 +267,7 @@ def fail(
         {"e": short, "j": job_id},
     )
     set_task(connection, job.task_id, TaskStatus.BLOCKED_ON_HELPER)
+    spans.helper_event(job.payload, "helper_job", state="retry", attempt=job.attempts)
     return "retry"
 
 

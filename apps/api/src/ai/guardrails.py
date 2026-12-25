@@ -7,6 +7,9 @@ unless the process was started as an eval AND is not production.
 """
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -44,3 +47,23 @@ class Guardrails:
         if environ.get("ENVIRONMENT", "").lower() in {"production", "prod", "staging"}:
             raise GuardrailOverrideError("guardrails cannot be relaxed in a deployed environment")
         return cls(disabled)
+
+
+_ACTIVE: ContextVar[Guardrails | None] = ContextVar("guardrails", default=None)
+
+
+def current() -> Guardrails:
+    """What production code consults. All on unless an eval run relaxed something."""
+    return _ACTIVE.get() or Guardrails()
+
+
+@contextmanager
+def use(guardrails: Guardrails, env: dict[str, str] | None = None) -> Iterator[None]:
+    """Apply a configuration for the duration of the block. Relaxing needs an eval run."""
+    if guardrails.disabled:
+        Guardrails.for_eval(guardrails.disabled, env)  # raises outside EVAL_MODE or in production
+    token = _ACTIVE.set(guardrails)
+    try:
+        yield
+    finally:
+        _ACTIVE.reset(token)

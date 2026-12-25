@@ -56,7 +56,7 @@ td,th{{text-align:left;padding:.4rem;border-bottom:1px solid #ddd}}
 </style></head><body>
 <nav><a href="/events">Events</a> · <a href="/events/command">Describe an event</a>
 · <a href="/events/new">New event (form)</a> ·
-<a href="/inbox">Inbox</a> · <a href="/me">My checklist</a></nav>
+<a href="/inbox">Inbox</a> · <a href="/me">My checklist</a> · <a href="/metrics">Usage</a></nav>
 {body}</body></html>"""
     return HTMLResponse(html, status_code=status)
 
@@ -195,7 +195,10 @@ def create_event(
         if brief is None:
             return _form(values, problems, status=422)
         event_id = insert_event(connection, profile.chapter_id, brief, is_dry_run=bool(dry_run))
-    attach_plan_safely(caller, event_id, brief.mode, brief.event_type, provider)
+    # A rehearsal burns no free-tier quota: its plan comes from the rule, not the model.
+    attach_plan_safely(
+        caller, event_id, brief.mode, brief.event_type, None if dry_run else provider
+    )
     return RedirectResponse(f"/events/{event_id}", status_code=303)
 
 

@@ -5,6 +5,7 @@ its status. This module only does the work of a ready task and reports where it
 ended up, so no handler can skip the approval gate or the state machine.
 """
 
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,12 +22,13 @@ from ai.adapter import Provider, ProviderError
 from ai.fixtures import FixtureProvider
 from common.constants import ArtifactKind
 from observability.redaction import scrub_text
-from workflow import helper_service
+from observability.tracing import get_tracer
+from workflow import helper_service, spans
 from workflow.approvals import create_version
 from workflow.brief_edit import current_brief
 from workflow.copy_templates import template_copy, when_text, where_text
 from workflow.engine import Task, load_tasks, set_task
-from workflow.enums import TaskStatus
+from workflow.enums import TaskKind, TaskStatus
 from workflow.letter import TEMPLATE_ID, base_letter, letter_html
 from workflow.portal import portal_values
 from workflow.poster import default_choice, poster_html
@@ -39,6 +41,8 @@ class Ctx:
 
     provider: Provider | None = None
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Filled by the handler while its span is open: prompt version, whether AI was used.
+    span: dict[str, Any] = field(default_factory=dict)
 
 
 Handler = Callable[[Connection, uuid.UUID, uuid.UUID, Task, Ctx], None]
@@ -84,6 +88,7 @@ def draft_letter(
         # Free tier exhausted or the draft failed its checks: the lead's own words, verbatim.
         body = extra
     text = base_letter(brief, info.chapter_name, info.timezone, body)
+    ctx.span.update(ai=used_ai, prompt_version=prompt_version)
     create_version(
         connection,
         chapter_id,
@@ -166,6 +171,7 @@ def poster_brief(
         except ProviderError:
             choice = None
     ai = choice is not None
+    ctx.span.update(ai=ai, prompt_version=version)
     if choice is None:
         choice = default_choice(brief["event_type"], brief["title"]).as_content()
     create_version(
@@ -255,6 +261,7 @@ def _copy(kind: ArtifactKind) -> Handler:
             except ProviderError:
                 text = None
         ai = text is not None
+        ctx.span.update(ai=ai, prompt_version=version)
         if text is None:
             text = template_copy(kind, brief, info.chapter_name, info.timezone)
         create_version(
@@ -338,17 +345,48 @@ HANDLERS: dict[str, Handler] = {
 def run_ready(connection: Connection, chapter_id: uuid.UUID, event_id: uuid.UUID, ctx: Ctx) -> bool:
     """Run every ready task that has a handler. Returns whether any ran."""
     ran = False
+    trace_id = spans.trace_of(connection, event_id) or ""
     for task in load_tasks(
         connection,
         "event_id = :e AND chapter_id = :c AND status = 'ready' AND task_type = ANY(:t)",
         {"e": event_id, "c": chapter_id, "t": list(HANDLERS)},
     ):
         set_task(connection, task.id, TaskStatus.RUNNING)
-        try:
-            with connection.begin_nested():
-                HANDLERS[task.task_type](connection, chapter_id, event_id, task, ctx)
-        except Exception as error:  # a handler bug must fail its task, not the request
-            # The class name only: the message may carry brief text.
-            set_task(connection, task.id, TaskStatus.FAILED, last_error=type(error).__name__)
+        ctx.span = {}
+        started = time.monotonic()
+        with get_tracer().task_span(trace_id, task.task_type, task.kind.value) as span:
+            try:
+                with connection.begin_nested():
+                    HANDLERS[task.task_type](connection, chapter_id, event_id, task, ctx)
+            except Exception as error:  # a handler bug must fail its task, not the request
+                # The class name only: the message may carry brief text.
+                set_task(connection, task.id, TaskStatus.FAILED, last_error=type(error).__name__)
+                span["error_type"] = type(error).__name__
+            span.update(ctx.span)
+            span["latency_ms"] = round((time.monotonic() - started) * 1000)
+        _record_ai_call(connection, chapter_id, event_id, task, ctx.span, span["latency_ms"])
         ran = True
     return ran
+
+
+def _record_ai_call(
+    connection: Connection,
+    chapter_id: uuid.UUID,
+    event_id: uuid.UUID,
+    task: Task,
+    span: dict[str, Any],
+    latency_ms: int,
+) -> None:
+    """One row per agent task, so approval, fallback and latency can be read per agent."""
+    if task.kind is not TaskKind.AGENT:
+        return
+    connection.execute(
+        sa.text(
+            "INSERT INTO ai_calls (chapter_id, event_id, task_type, prompt_version, used_ai, "
+            "latency_ms) VALUES (:c, :e, :t, :p, :u, :l)"
+        ),
+        {
+            "c": chapter_id, "e": event_id, "t": task.task_type, "p": span.get("prompt_version"),
+            "u": bool(span.get("ai")), "l": latency_ms,
+        },
+    )  # fmt: skip

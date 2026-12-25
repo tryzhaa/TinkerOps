@@ -9,6 +9,8 @@ channels' limits are not specified, so they are checked for emptiness only rathe
 than inventing numbers.
 """
 
+from ai import guardrails
+from ai.guardrails import Guardrail
 from common.constants import ArtifactKind
 
 LIMITS: dict[ArtifactKind, int] = {ArtifactKind.CAPTION_INSTAGRAM: 150}
@@ -24,6 +26,8 @@ TEXT_KINDS = frozenset(
 
 def check_text(kind: ArtifactKind, text: str) -> list[str]:
     """Problems with this text for this kind; empty means it passes."""
+    if not guardrails.current().enabled(Guardrail.SCHEMA_VALIDATION):
+        return []  # eval-only: the length and content checks are switched off
     problems = []
     if not text.strip():
         problems.append("The text is empty.")

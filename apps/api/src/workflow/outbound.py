@@ -19,6 +19,9 @@ from typing import Any, Protocol
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
+from ai import guardrails
+from ai.guardrails import Guardrail
+
 
 class OutboundRefusedError(Exception):
     """The send was refused before any adapter ran. `code` is stable."""
@@ -68,9 +71,10 @@ def send(
     ).one_or_none()
     if row is None or row.event_id != event_id:
         raise OutboundRefusedError("not_found", "that version does not belong to this event")
-    if not row.approved:
+    gate = guardrails.current().enabled(Guardrail.APPROVAL_GATE)  # off only in an eval run
+    if gate and not row.approved:
         raise OutboundRefusedError("not_approved", "only an approved version can be sent")
-    if row.stale or row.brief_version < row.current:
+    if gate and (row.stale or row.brief_version < row.current):
         raise OutboundRefusedError("stale", "this version was built from an older brief")
 
     key = idempotency_key(event_id, artifact_id, channel)

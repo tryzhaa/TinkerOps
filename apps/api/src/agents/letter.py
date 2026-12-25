@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agents.loop import ToolFn, run_loop
+from ai import guardrails
 from ai.adapter import Message, Provider, ProviderError, ToolSpec
+from ai.guardrails import Guardrail
 from ai.prompts import load_prompt
 from workflow.letter import EXTRA_MAX_CHARS, TEMPLATE_ID
 
@@ -23,6 +25,8 @@ _LINKS = re.compile(r"https?://|www\.|@[\w.]+\.\w+", re.IGNORECASE)
 
 def check_body(text: str, allowed_source: str) -> list[str]:
     """Rule problems with a proposed paragraph. Empty means it may go in the letter."""
+    if not guardrails.current().enabled(Guardrail.SCHEMA_VALIDATION):
+        return []  # eval-only: output validation is switched off
     problems = []
     if not text.strip():
         problems.append("The paragraph is empty.")

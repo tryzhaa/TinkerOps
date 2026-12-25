@@ -16,6 +16,8 @@ Two properties this module exists to guarantee:
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from ai import guardrails
+from ai.guardrails import Guardrail
 from common.constants import ArtifactKind, EventMode, EventType
 from workflow.task_catalogue import CATALOGUE, TaskType, required_for
 
@@ -74,11 +76,13 @@ def _parse_task_type(value: object, index: int) -> TaskType:
     try:
         task_type = TaskType(value)
     except ValueError:
+        if not guardrails.current().enabled(Guardrail.CATALOGUE_CHECK):
+            return value  # type: ignore[return-value]  # eval-only: the check is switched off
         raise PlanValidationError(
             "unknown_task_type",
             f"{value!r} is not in the task catalogue",
         ) from None
-    if task_type not in CATALOGUE:
+    if task_type not in CATALOGUE and guardrails.current().enabled(Guardrail.CATALOGUE_CHECK):
         # Unreachable while the catalogue-completeness test passes; kept because
         # the failure it guards against is silent.
         raise PlanValidationError("unknown_task_type", f"{value!r} has no spec")
@@ -116,6 +120,8 @@ def validate_plan(tasks: Sequence[PlannedTask], mode: EventMode) -> tuple[TaskTy
     Raises:
         PlanValidationError: on any rule failure.
     """
+    if not guardrails.current().enabled(Guardrail.PLAN_VALIDATOR):
+        return tuple(t.task_type for t in tasks)  # eval-only: the validator is switched off
     seen: set[TaskType] = set()
     for task in tasks:
         if task.task_type in seen:
@@ -144,6 +150,11 @@ def validate_plan(tasks: Sequence[PlannedTask], mode: EventMode) -> tuple[TaskTy
     return _topological_order(tasks)
 
 
+def _name(task_type: object) -> str:
+    """A task type's name; a plain string when the catalogue check is switched off in an eval."""
+    return str(getattr(task_type, "value", task_type))
+
+
 def _topological_order(tasks: Sequence[PlannedTask]) -> tuple[TaskType, ...]:
     """Kahn's algorithm. Raises on a cycle rather than returning a partial order."""
     pending = {task.task_type: set(task.depends_on) for task in tasks}
@@ -152,10 +163,10 @@ def _topological_order(tasks: Sequence[PlannedTask]) -> tuple[TaskType, ...]:
     while pending:
         ready = sorted(
             (task_type for task_type, deps in pending.items() if not deps),
-            key=lambda t: t.value,
+            key=_name,
         )
         if not ready:
-            stuck = ", ".join(sorted(t.value for t in pending))
+            stuck = ", ".join(sorted(_name(t) for t in pending))
             raise PlanValidationError("cycle", f"dependency cycle among: {stuck}")
         for task_type in ready:
             del pending[task_type]

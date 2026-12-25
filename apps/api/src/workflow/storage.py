@@ -10,6 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Protocol
 
+import httpx
+
 
 class Storage(Protocol):
     def put(self, key: str, data: bytes) -> str: ...
@@ -36,7 +38,43 @@ class LocalStorage:
         return target.read_bytes()
 
 
+class SupabaseStorage:
+    """Supabase Storage over its REST API, using the service key held only by the API.
+
+    UNVERIFIED against a live project: exercised through a fake transport in the tests.
+    The bucket must be private; the lead sees files only through the API's own routes.
+    """
+
+    def __init__(self, url: str, service_key: str, bucket: str, client: httpx.Client | None = None):
+        self._base = f"{url.rstrip('/')}/storage/v1/object/{bucket}"
+        self._headers = {"Authorization": f"Bearer {service_key}", "apikey": service_key}
+        self._client = client or httpx.Client(timeout=30)
+
+    def put(self, key: str, data: bytes) -> str:
+        response = self._client.post(
+            f"{self._base}/{key}",
+            content=data,
+            headers={
+                **self._headers,
+                "x-upsert": "true",
+                "Content-Type": "application/octet-stream",
+            },
+        )
+        response.raise_for_status()
+        return key
+
+    def get(self, path: str) -> bytes:
+        response = self._client.get(f"{self._base}/{path}", headers=self._headers)
+        response.raise_for_status()
+        return response.content
+
+
 def storage_from_env() -> Storage:
+    url = os.environ.get("SUPABASE_URL")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+    bucket = os.environ.get("STORAGE_BUCKET")
+    if url and key and bucket:
+        return SupabaseStorage(url, key, bucket)
     return LocalStorage(Path(os.environ.get("STORAGE_DIR", "storage")))
 
 

@@ -121,3 +121,34 @@ def test_local_storage_round_trips_and_refuses_escapes(tmp_path: Path) -> None:
 def test_helper_versions(version: str, ok: bool) -> None:
     assert is_compatible(version) is ok
     assert (parse_version(version) is None) is (version in ("junk", ""))
+
+
+def test_supabase_storage_talks_to_the_object_api_with_the_service_key() -> None:
+    import httpx
+
+    from workflow.storage import SupabaseStorage, storage_from_env
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"stored-bytes")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    store = SupabaseStorage("https://x.supabase.co/", "svc-key", "artifacts", client)
+    assert store.put("e/letter.pdf", b"abc") == "e/letter.pdf"
+    assert store.get("e/letter.pdf") == b"stored-bytes"
+    put, get = seen
+    assert str(put.url) == "https://x.supabase.co/storage/v1/object/artifacts/e/letter.pdf"
+    assert put.headers["authorization"] == "Bearer svc-key" and put.headers["x-upsert"] == "true"
+    assert get.method == "GET"
+    assert isinstance(storage_from_env(), LocalStorage)
+
+
+def test_the_environment_selects_supabase_storage(monkeypatch) -> None:
+    from workflow.storage import SupabaseStorage, storage_from_env
+
+    monkeypatch.setenv("SUPABASE_URL", "https://x.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "k")
+    monkeypatch.setenv("STORAGE_BUCKET", "artifacts")
+    assert isinstance(storage_from_env(), SupabaseStorage)

@@ -3,7 +3,9 @@ import os
 from datetime import UTC, datetime
 
 import sentry_sdk
+import sqlalchemy as sa
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import JSONResponse
 
 from observability.redaction import sentry_before_send
 from routes.brief_edit import router as brief_edit_router
@@ -13,6 +15,7 @@ from routes.db import engine as _engine
 from routes.events import router as events_router
 from routes.helper_api import router as helper_router
 from routes.inbox import router as inbox_router
+from routes.metrics import router as metrics_router
 from routes.portal import router as portal_router
 from workflow.helper_service import reconcile
 from workflow.tick import run_tick
@@ -44,11 +47,20 @@ app.include_router(inbox_router)
 app.include_router(checklist_router)
 app.include_router(helper_router)
 app.include_router(portal_router)
+app.include_router(metrics_router)
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> JSONResponse:
+    """Liveness plus database connectivity; the smoke check holds the old revision on 503."""
+    if not os.environ.get("DATABASE_URL"):
+        return JSONResponse({"status": "ok", "database": "unconfigured"})
+    try:
+        with _engine().connect() as connection:
+            connection.execute(sa.text("SELECT 1"))
+    except Exception:  # any failure to reach the database is the same answer
+        return JSONResponse({"status": "unavailable", "database": "unreachable"}, status_code=503)
+    return JSONResponse({"status": "ok", "database": "ok"})
 
 
 @app.post("/internal/tick")

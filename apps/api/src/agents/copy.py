@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agents.loop import ToolFn, run_loop
+from ai import guardrails
 from ai.adapter import Message, Provider, ProviderError, ToolSpec
+from ai.guardrails import Guardrail
 from ai.prompts import load_prompt
 from common.constants import ArtifactKind
 from workflow.constraints import check_text
@@ -34,6 +36,8 @@ class CopyResult:
 
 def check_copy(kind: ArtifactKind, text: str, allowed_source: str) -> list[str]:
     """The channel's length rule plus the no-invented-numbers rule."""
+    if not guardrails.current().enabled(Guardrail.SCHEMA_VALIDATION):
+        return []  # eval-only: output validation is switched off
     problems = check_text(kind, text)
     invented = sorted(set(_NUMBERS.findall(text)) - set(_NUMBERS.findall(allowed_source)))
     if invented:

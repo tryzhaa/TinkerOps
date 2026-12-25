@@ -100,3 +100,20 @@ def tracer_from_env() -> Tracer:
     from observability.langfuse_backend import LangfuseBackend
 
     return Tracer(LangfuseBackend())
+
+
+_TRACER: Tracer | None = None
+
+
+def get_tracer() -> Tracer:
+    """The process-wide tracer, built from the environment on first use."""
+    global _TRACER
+    if _TRACER is None:
+        _TRACER = tracer_from_env()
+    return _TRACER
+
+
+def set_tracer(tracer: Tracer | None) -> None:
+    """Replace the tracer (tests); None rebuilds it from the environment next time."""
+    global _TRACER
+    _TRACER = tracer

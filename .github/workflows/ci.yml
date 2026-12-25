@@ -36,6 +36,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
       - run: pip install -r requirements-dev.txt
+      - run: playwright install --with-deps chromium
       - name: Unit tests
         run: pytest apps/api/tests/unit apps/helper/tests evals/tests -q
 
@@ -64,6 +65,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
       - run: pip install -r requirements-dev.txt
+      - run: playwright install --with-deps chromium
       - name: Integration and RLS suites
         # -p no:randomly keeps migration ordering deterministic if that plugin
         # is ever added. --strict-markers is set in pyproject.
@@ -102,5 +104,15 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
       - run: pip install -r requirements-dev.txt
+      - run: playwright install --with-deps chromium
       - name: Coverage against the 70% floor
         run: pytest --cov --cov-report=term-missing -q
+      - name: Critical paths at 80%
+        run: python scripts/check_critical_coverage.py
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The API image builds (nothing is pushed)
+        run: docker build -f apps/api/Dockerfile -t tinkerops-api:ci .

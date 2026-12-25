@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection
 
 from common.constants import ArtifactKind, EventMode, EventType
 from routes.event_form import Brief
+from workflow import spans
 from workflow.checklist import reschedule
 from workflow.enums import TaskStatus
 from workflow.plans import store_default_plan
@@ -156,6 +157,15 @@ def apply_edit(
         == new_version
     )
 
+    spans.between_tasks(
+        connection,
+        event_id,
+        "brief_version",
+        version=new_version,
+        fields=sorted(changed),
+        stale_artifacts=len(impact.artifact_ids),
+        reopened_tasks=len(impact.reopened_ids),
+    )
     if impact.artifact_ids:
         ids = list(impact.artifact_ids)
         connection.execute(

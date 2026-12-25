@@ -17,6 +17,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from common.constants import ArtifactKind
+from workflow import spans
 from workflow.constraints import TEXT_KINDS, check_text
 from workflow.engine import set_task, settle, tasks_for_artifact
 from workflow.enums import TaskStatus
@@ -234,6 +235,7 @@ def _decide(
         ),
         {"u": lead_id, "act": f"approval.{status}", "p": approval_id, "d": json.dumps({})},
     )
+    spans.approval_decided(connection, approval_id, status)
 
 
 def _check_plan(connection: Connection, pending: Pending) -> None:
