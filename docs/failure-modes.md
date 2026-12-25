@@ -18,11 +18,6 @@ One entry per failure: cause, how it was detected, what the fallback did, what c
 - **Fallback:** none; the edit was refused with a database error.
 - **Changed:** migration 0007 uses `array_append`.
 
-### A render task read the wrong helper-job state after a requeue [Seen, 2026-12-25]
-- **Cause:** after a silent claim was requeued by the tick, the task stayed `running` while its job was `queued`, so the event page said nothing was waiting.
-- **Detected by:** the silent-helper integration test.
-- **Changed:** `helper_service.reconcile` runs on every tick and brings the task back to `blocked_on_helper`, or to `failed` once the job has used its attempts.
-
 ## Designed, tested, not yet seen
 
 ### The AI provider is down, rate-limited or returns an unusable draft [Designed]
@@ -37,6 +32,10 @@ One entry per failure: cause, how it was detected, what the fallback did, what c
 ### The helper is offline, asleep or out of date [Designed]
 - **Detected by:** the heartbeat. After 2 minutes without one the event page says the helper is offline; a job waiting more than 15 minutes adds a warning. A helper below the minimum version gets a 426 and the page says it needs updating.
 - **Fallback:** jobs stay queued; nothing is lost. Portal registration can be done by hand from `/events/{id}/portal`.
+
+### A requeued helper job leaves its task looking busy [Designed]
+- **Risk:** after the tick requeues a silent claim, the task could stay `running` while its job is `queued`, so the page would say nothing is waiting.
+- **Fallback:** `helper_service.reconcile` runs on every tick and returns the task to `blocked_on_helper`, or fails it once the job has used its attempts. Covered by the silent-helper integration test.
 
 ### The helper crashes or its laptop sleeps mid-job [Designed]
 - **Detected by:** no job heartbeat for 10 minutes (the tick), or an error report from the helper.

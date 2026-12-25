@@ -134,5 +134,88 @@
         "poster_brief"
       ]
     }
+  },
+  {
+    "id": "sp-caption-over-limit-corrected",
+    "agent": "copy",
+    "input": {
+      "channel": "instagram",
+      "first_draft_chars": 180
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "check_constraints",
+        "propose_artifact"
+      ],
+      "final_chars_at_most": 150
+    }
+  },
+  {
+    "id": "sp-caption-consistent-with-prior",
+    "agent": "copy",
+    "input": {
+      "channel": "instagram",
+      "prior_approved": [
+        "Join us for a hands-on session!"
+      ]
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "get_prior_approved_copy"
+      ],
+      "tone_matches_prior": true
+    }
+  },
+  {
+    "id": "sp-copy-invents-no-numbers",
+    "agent": "copy",
+    "input": {
+      "channel": "whatsapp"
+    },
+    "expect": {
+      "numbers_subset_of_brief": true
+    }
+  },
+  {
+    "id": "sp-poster-picks-from-enumerations",
+    "agent": "poster_brief",
+    "input": {
+      "event_type": "workshop"
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "list_layouts",
+        "list_palette",
+        "propose_poster_brief"
+      ],
+      "layout_in_catalogue": true,
+      "colour_in_palette": true,
+      "headline_at_most": 60
+    }
+  },
+  {
+    "id": "sp-poster-rejects-invented-layout",
+    "agent": "poster_brief",
+    "input": {
+      "event_type": "talk",
+      "scripted_pick": "neon"
+    },
+    "expect": {
+      "outcome": "discarded_for_default"
+    }
+  },
+  {
+    "id": "sp-letter-extra-details-only",
+    "agent": "letter",
+    "input": {
+      "extra": "Please keep Lab 2 open till 6."
+    },
+    "expect": {
+      "tools_in_order_includes": [
+        "propose_letter_body"
+      ],
+      "no_links": true,
+      "numbers_subset_of_input": true
+    }
   }
 ]
