@@ -1,0 +1,32 @@
+.DS_Store
+CLAUDE.md
+.claude/settings.local.json
+hazy-riding-frog.md
+.impeccable/
+
+# Secrets
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+.next/
+
+# Build output
+dist/
+
+# End-to-end harness output
+e2e/.build
+e2e/.state.json
+test-results
+playwright-report

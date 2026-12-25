@@ -1,0 +1,23 @@
+# promptfoo configuration for the golden set (docs/agents.md, Evaluation and testing).
+#
+# The AI provider is still [Open]: the first golden scenarios are run against two or
+# three free-tier candidates and one is chosen in week 2. Fill `providers` from the
+# environment so no key is ever committed; with none set, the run is skipped, not failed.
+description: TinkerOps golden set (command box; planner and specialists join as they ship)
+
+providers:
+  - id: "{{ env.EVAL_PROVIDER_A }}"
+    label: candidate-a
+  - id: "{{ env.EVAL_PROVIDER_B }}"
+    label: candidate-b
+
+prompts:
+  - file://../../apps/api/src/prompts/command_box.md
+
+# Scenarios are kept in JSON so the score-record and attack-table code can read them too.
+tests: file://test-cases.json
+
+defaultTest:
+  options:
+    # Never send real student data: scenarios use fixtures only (docs/agents.md, Privacy).
+    transformVars: "{ ...vars }"

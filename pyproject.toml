@@ -1,0 +1,45 @@
+# Root tool configuration, shared by apps/api, apps/helper and packages/common.
+# Per docs/conventions.md: Black line length 100, 4-space indent, strict linting.
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+# Top-level packages importable via pythonpath below; everything else is third-party.
+known_first_party = ["common", "workflow", "routes", "models", "agents", "ai", "observability", "helper", "scores", "tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# Strict: errors, not warnings. No blanket noqa (docs/conventions.md).
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "ARG", "PTH", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["common", "workflow", "routes", "models", "agents", "ai", "observability", "helper", "scores", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests may shadow builtins in fixtures and use assert freely.
+"**/tests/**" = ["ARG001", "ARG002"]
+
+[tool.pytest.ini_options]
+testpaths = ["apps/api/tests", "apps/helper/tests", "evals/tests"]
+pythonpath = ["apps/api/src", "apps/helper/src", "packages/common/python", "evals"]
+markers = [
+    "integration: requires a real Postgres (docker compose up db)",
+    "rls: row-level security suite; see docs/testing-strategy.md",
+]
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["apps/api/src", "apps/helper/src", "packages/common/python", "evals"]
+omit = ["*/tests/*", "*/migrations/*"]
+
+[tool.coverage.report]
+# 70% overall; critical paths held to 80% by their own check (docs/conventions.md).
+fail_under = 70
+show_missing = true
