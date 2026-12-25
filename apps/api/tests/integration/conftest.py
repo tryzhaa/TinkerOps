@@ -6,6 +6,7 @@ These commit (the app opens its own transactions), so each cleans up what it mad
 import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import jwt
 import pytest
@@ -16,7 +17,9 @@ from sqlalchemy.engine import Engine
 
 from common.constants import Role
 from routes import db as routes_db
+from routes.storage_dep import get_storage
 from tests.conftest import CHAPTER_ID, TEST_EMAIL_DOMAIN
+from workflow.storage import LocalStorage
 
 SECRET = "integration-secret-" + "x" * 32
 
@@ -69,3 +72,19 @@ def cookie(person: tuple[str, str]) -> dict[str, str]:
     user_id, email = person
     claims = {"sub": user_id, "email": email, "aud": "authenticated", "exp": int(time.time()) + 600}
     return {"sb-access-token": jwt.encode(claims, SECRET, algorithm="HS256")}
+
+
+TOKEN = "helper-token-for-tests"
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "X-Helper-Version": "1.0.0"}
+
+
+@pytest.fixture
+def helper_env(client, monkeypatch, tmp_path):
+    from main import app
+
+    monkeypatch.setenv("HELPER_TOKEN", TOKEN)
+    monkeypatch.setenv("HELPER_CHAPTER_ID", "00000000-0000-0000-0000-000000000001")
+    storage = LocalStorage(Path(tmp_path))
+    app.dependency_overrides[get_storage] = lambda: storage
+    yield storage
+    app.dependency_overrides.pop(get_storage, None)

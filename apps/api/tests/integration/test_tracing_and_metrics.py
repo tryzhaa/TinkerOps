@@ -7,14 +7,12 @@ import pytest
 import sqlalchemy as sa
 
 from observability.tracing import Tracer, set_tracer
-from tests.integration.conftest import cookie
+from tests.integration.conftest import HEADERS, cookie
 from tests.integration.test_letter_flow import (
-    HEADERS,
     _approve_next,
     _create,
     _drain_helper,
     _pending,
-    helper_env,  # noqa: F401  (a fixture used by name)
 )
 
 
@@ -48,7 +46,7 @@ def recorder():
 
 
 def test_one_root_trace_per_event_and_every_span_nests_under_it(
-    client, people, engine, helper_env, recorder  # noqa: F811
+    client, people, engine, helper_env, recorder
 ) -> None:
     event = _create(client, people, dry_run="1")
     with engine.connect() as c:
@@ -107,7 +105,7 @@ def test_a_brief_edit_records_a_span_event(client, people, engine, recorder) -> 
 
 
 def test_the_usage_page_shows_rates_fallbacks_and_requests(
-    client, people, engine, helper_env  # noqa: F811
+    client, people, engine, helper_env
 ) -> None:
     event = _create(client, people, dry_run="1")
     _approve_next(client, event, engine)

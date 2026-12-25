@@ -1,29 +1,11 @@
 """The Stage 0 letter end to end: draft, approve, hand to the helper, review the PDF."""
 
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 
-from routes.storage_dep import get_storage
-from tests.integration.conftest import FORM, cookie
-from workflow.storage import LocalStorage
-
-TOKEN = "helper-token-for-tests"
-HEADERS = {"Authorization": f"Bearer {TOKEN}", "X-Helper-Version": "1.0.0"}
-
-
-@pytest.fixture
-def helper_env(client, monkeypatch, tmp_path):
-    from main import app
-
-    monkeypatch.setenv("HELPER_TOKEN", TOKEN)
-    monkeypatch.setenv("HELPER_CHAPTER_ID", "00000000-0000-0000-0000-000000000001")
-    storage = LocalStorage(Path(tmp_path))
-    app.dependency_overrides[get_storage] = lambda: storage
-    yield storage
-    app.dependency_overrides.pop(get_storage, None)
+from tests.integration.conftest import FORM, HEADERS, TOKEN, cookie
 
 
 def _create(client, people, **extra) -> str:

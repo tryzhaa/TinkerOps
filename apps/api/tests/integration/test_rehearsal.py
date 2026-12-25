@@ -12,7 +12,6 @@ from main import app
 from ai.adapter import Capabilities, ProviderError
 from routes.deps import get_provider
 from tests.integration.conftest import FORM, cookie
-from tests.integration.test_letter_flow import helper_env  # noqa: F401  (a fixture used by name)
 from tests.integration.test_letter_flow import (
     _approve_next,
     _drain_helper,
@@ -48,7 +47,7 @@ ONLINE = {
 }
 
 
-def _rehearse(client, people, engine, helper_env, event_type, extra):  # noqa: F811
+def _rehearse(client, people, engine, helper_env, event_type, extra):
     client.cookies.update(cookie(people["lead"]))
     form = {**FORM, **extra, "event_type": event_type, "dry_run": "1", "description": "Bring ID."}
     event = client.post("/events", data=form).headers["location"].rsplit("/", 1)[1]
@@ -70,7 +69,7 @@ def _rehearse(client, people, engine, helper_env, event_type, extra):  # noqa: F
 @pytest.mark.parametrize("event_type", ["study_jam", "workshop", "talk"])
 @pytest.mark.parametrize("extra", [{}, ONLINE], ids=["offline", "online"])
 def test_a_dry_run_rehearsal_reaches_the_end_with_every_gate_shown(
-    client, people, engine, helper_env, no_real_model, event_type, extra  # noqa: F811
+    client, people, engine, helper_env, no_real_model, event_type, extra
 ) -> None:
     event, seen, offline = _rehearse(client, people, engine, helper_env, event_type, extra)
     assert {"poster_brief", "caption_instagram", "message_whatsapp", "post_linkedin"} <= seen
