@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection
 
 from common.constants import ArtifactKind
 from routes.event_form import Brief
+from workflow.checklist import reschedule
 from workflow.enums import TaskStatus
 from workflow.staleness import ArtifactRow, Impact, TaskRow, compute_impact
 from workflow.transitions import require_transition
@@ -178,6 +179,9 @@ def apply_edit(
                 ),
                 {"t": task.id},
             )
+
+    if "starts_at" in changed:
+        reschedule(connection, chapter_id, event_id, new["starts_at"])
 
     diff = {f: {"from": _plain(current.get(f)), "to": _plain(new[f])} for f in changed}
     connection.execute(

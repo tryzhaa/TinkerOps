@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from routes.auth import Caller, caller_from
 from routes.db import engine, signed_in
 from routes.event_form import EVENT_TYPES, MODES, parse_brief
+from workflow.checklist import seed_checklist
 from workflow.enums import Stage
 
 router = APIRouter()
@@ -50,7 +51,8 @@ ol.stages{{padding-left:1.5rem}} ol.stages li.current{{font-weight:700}}
 ol.stages li.done{{color:#2e7d32}} table{{border-collapse:collapse;width:100%}}
 td,th{{text-align:left;padding:.4rem;border-bottom:1px solid #ddd}}
 </style></head><body>
-<nav><a href="/events">Events</a> · <a href="/events/new">New event</a></nav>
+<nav><a href="/events">Events</a> · <a href="/events/new">New event</a> ·
+<a href="/inbox">Inbox</a> · <a href="/me">My checklist</a></nav>
 {body}</body></html>"""
     return HTMLResponse(html, status_code=status)
 
@@ -187,6 +189,7 @@ def create_event(
                 "trace": uuid.uuid4().hex,
             },
         ).scalar_one()
+        seed_checklist(connection, profile.chapter_id, event_id)
     return RedirectResponse(f"/events/{event_id}", status_code=303)
 
 
@@ -222,8 +225,20 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
         event = connection.execute(
             sa.text("SELECT * FROM events WHERE id = :id"), {"id": event_id}
         ).one_or_none()
+        done = connection.execute(
+            sa.text(
+                "SELECT count(*) FILTER (WHERE done) AS done, count(*) AS total "
+                "FROM checklist_items WHERE event_id = :id"
+            ),
+            {"id": event_id},
+        ).one()
     if event is None:
         raise HTTPException(status_code=404, detail="no such event")
+    checklist_link = (
+        f'<a href="/events/{event.id}/checklist">Checklist</a>: {done.done} of {done.total} done'
+        if profile.role == "lead"
+        else ""
+    )
     edit_link = (
         f' · <a href="/events/{event.id}/edit">Edit brief</a>' if profile.role == "lead" else ""
     )
@@ -239,6 +254,7 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
 {when} ({zone.key}) · mentor {escape(event.mentor_text or "")}<br>
 For {escape(", ".join(event.target_departments))}, year {escape(", ".join(event.target_years))}
 · budget {event.budget_amount}<br>
-Brief version {event.brief_version}{edit_link}</p>
+Brief version {event.brief_version}{edit_link}<br>
+{checklist_link}</p>
 <h2>Stages</h2><ol class="stages" start="0">{stages}</ol>"""
     return _page(event.title, body)

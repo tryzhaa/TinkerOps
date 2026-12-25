@@ -7,6 +7,7 @@ from fastapi import FastAPI, Header, HTTPException
 
 from observability.redaction import sentry_before_send
 from routes.brief_edit import router as brief_edit_router
+from routes.checklist import router as checklist_router
 from routes.db import engine as _engine
 from routes.events import router as events_router
 from routes.inbox import router as inbox_router
@@ -35,6 +36,7 @@ app = FastAPI()
 app.include_router(events_router)
 app.include_router(brief_edit_router)
 app.include_router(inbox_router)
+app.include_router(checklist_router)
 
 
 @app.get("/health")
