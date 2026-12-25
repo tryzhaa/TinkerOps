@@ -12,11 +12,13 @@ from routes.brief_edit import router as brief_edit_router
 from routes.checklist import router as checklist_router
 from routes.command_box import router as command_box_router
 from routes.db import engine as _engine
+from routes.event_day import router as event_day_router
 from routes.events import router as events_router
 from routes.helper_api import router as helper_router
 from routes.inbox import router as inbox_router
 from routes.metrics import router as metrics_router
 from routes.portal import router as portal_router
+from routes.publish import router as publish_router
 from workflow.helper_service import reconcile
 from workflow.tick import run_tick
 
@@ -47,6 +49,8 @@ app.include_router(inbox_router)
 app.include_router(checklist_router)
 app.include_router(helper_router)
 app.include_router(portal_router)
+app.include_router(event_day_router)
+app.include_router(publish_router)
 app.include_router(metrics_router)
 
 

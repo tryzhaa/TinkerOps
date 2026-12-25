@@ -12,12 +12,12 @@ from main import app
 from ai.adapter import Capabilities, ProviderError
 from routes.deps import get_provider
 from tests.integration.conftest import FORM, cookie
+from tests.integration.test_letter_flow import helper_env  # noqa: F401  (a fixture used by name)
 from tests.integration.test_letter_flow import (
     _approve_next,
     _drain_helper,
     _pending,
     _tasks,
-    helper_env,  # noqa: F401  (a fixture used by name)
 )
 
 
