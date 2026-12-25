@@ -56,7 +56,8 @@ td,th{{text-align:left;padding:.4rem;border-bottom:1px solid #ddd}}
 </style></head><body>
 <nav><a href="/events">Events</a> · <a href="/events/command">Describe an event</a>
 · <a href="/events/new">New event (form)</a> ·
-<a href="/inbox">Inbox</a> · <a href="/me">My checklist</a> · <a href="/metrics">Usage</a></nav>
+<a href="/inbox">Inbox</a> · <a href="/me">My checklist</a> ·
+<a href="/me/assignments">My roles</a> · <a href="/metrics">Usage</a></nav>
 {body}</body></html>"""
     return HTMLResponse(html, status_code=status)
 
@@ -321,6 +322,7 @@ def show_event(event_id: uuid.UUID, caller: CallerDep) -> HTMLResponse:
     )
     if profile.role == "lead":
         edit_link += (
+            f' · <a href="/events/{event.id}/team">Team</a>'
             f' · <a href="/events/{event.id}/publish">Publish</a>'
             f' · <a href="/events/{event.id}/registrations">Registrations</a>'
             f' · <a href="/events/{event.id}/attendance">Check-in</a>'

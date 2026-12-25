@@ -19,6 +19,7 @@ from routes.inbox import router as inbox_router
 from routes.metrics import router as metrics_router
 from routes.portal import router as portal_router
 from routes.publish import router as publish_router
+from routes.team import router as team_router
 from workflow.helper_service import reconcile
 from workflow.tick import run_tick
 
@@ -51,6 +52,7 @@ app.include_router(helper_router)
 app.include_router(portal_router)
 app.include_router(event_day_router)
 app.include_router(publish_router)
+app.include_router(team_router)
 app.include_router(metrics_router)
 
 
