@@ -4,8 +4,10 @@ from datetime import UTC, datetime
 
 import sentry_sdk
 import sqlalchemy as sa
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from observability.redaction import sentry_before_send
 from routes.brief_edit import router as brief_edit_router
@@ -16,6 +18,7 @@ from routes.event_day import router as event_day_router
 from routes.events import router as events_router
 from routes.helper_api import router as helper_router
 from routes.inbox import router as inbox_router
+from routes.login import router as login_router
 from routes.metrics import router as metrics_router
 from routes.portal import router as portal_router
 from routes.publish import router as publish_router
@@ -43,6 +46,7 @@ def _init_sentry() -> None:
 _init_sentry()
 
 app = FastAPI()
+app.include_router(login_router)
 app.include_router(command_box_router)
 app.include_router(events_router)
 app.include_router(brief_edit_router)
@@ -54,6 +58,24 @@ app.include_router(event_day_router)
 app.include_router(publish_router)
 app.include_router(team_router)
 app.include_router(metrics_router)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _sign_in_redirect(request: Request, exc: StarletteHTTPException) -> Response:
+    """A browser that is not signed in is sent to the login page, not shown a bare 401.
+
+    Only for page loads (a browser asks for text/html). API-style callers, the helper
+    and tests keep the plain 401.
+    """
+    wants_page = "text/html" in request.headers.get("accept", "")
+    if (
+        exc.status_code == 401
+        and request.method == "GET"
+        and wants_page
+        and "authorization" not in request.headers
+    ):
+        return RedirectResponse("/login", status_code=303)
+    return await http_exception_handler(request, exc)
 
 
 @app.get("/health")

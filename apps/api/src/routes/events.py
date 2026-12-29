@@ -57,7 +57,8 @@ td,th{{text-align:left;padding:.4rem;border-bottom:1px solid #ddd}}
 <nav><a href="/events">Events</a> · <a href="/events/command">Describe an event</a>
 · <a href="/events/new">New event (form)</a> ·
 <a href="/inbox">Inbox</a> · <a href="/me">My checklist</a> ·
-<a href="/me/assignments">My roles</a> · <a href="/metrics">Usage</a></nav>
+<a href="/me/assignments">My roles</a> · <a href="/metrics">Usage</a> ·
+<a href="/logout">Sign out</a></nav>
 {body}</body></html>"""
     return HTMLResponse(html, status_code=status)
 
