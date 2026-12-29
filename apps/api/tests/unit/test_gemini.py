@@ -199,3 +199,19 @@ def test_consecutive_tool_results_replay_as_one_step():
     assert [p["functionCall"]["name"] for p in calls] == ["a", "b"]
     assert calls[0]["thoughtSignature"] == "sig-a" and "thoughtSignature" not in calls[1]
     assert len(contents[2]["parts"]) == 2
+
+
+def test_a_field_named_like_a_schema_keyword_is_kept() -> None:
+    from ai.gemini import _clean_schema
+
+    schema = {
+        "type": "object",
+        "title": "dropped",
+        "properties": {"title": {"type": "string", "default": "x"}, "n": {"type": "integer"}},
+        "required": ["title"],
+    }
+    assert _clean_schema(schema) == {
+        "type": "object",
+        "properties": {"title": {"type": "string"}, "n": {"type": "integer"}},
+        "required": ["title"],
+    }

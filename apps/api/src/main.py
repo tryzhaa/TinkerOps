@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from observability.redaction import sentry_before_send
+from routes.brainstorm import router as brainstorm_router
 from routes.brief_edit import router as brief_edit_router
 from routes.checklist import router as checklist_router
 from routes.command_box import router as command_box_router
@@ -48,6 +49,7 @@ _init_sentry()
 app = FastAPI()
 app.include_router(login_router)
 app.include_router(command_box_router)
+app.include_router(brainstorm_router)
 app.include_router(events_router)
 app.include_router(brief_edit_router)
 app.include_router(inbox_router)

@@ -69,7 +69,9 @@ def _input_screen(
 <label for="instruction">{escape(prompt)}</label>
 <textarea id="instruction" name="instruction" rows="3"
 placeholder="{escape(EXAMPLE)}" maxlength="{MAX_INSTRUCTION}"></textarea>
-<button type="submit">Send</button></form>{actions}
+<button type="submit">Send</button>
+<button type="submit" formaction="/events/ideas" formenctype="multipart/form-data">
+Not sure yet? Give me ideas</button></form>{actions}
 <p><small>Prefer a form? <a href="/events/new">Fill it in by hand</a>.</small></p>{_SPEECH}"""
     return _page("Describe the event", body, status)
 

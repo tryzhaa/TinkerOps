@@ -71,7 +71,16 @@ def _reason(response: httpx.Response) -> str:
 
 def _clean_schema(node: Any) -> Any:
     if isinstance(node, dict):
-        out = {k: _clean_schema(v) for k, v in node.items() if k not in _UNSUPPORTED_SCHEMA_KEYS}
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key in _UNSUPPORTED_SCHEMA_KEYS:
+                continue
+            if key == "properties" and isinstance(value, dict):
+                # These keys are field names, not schema keywords: a field called
+                # "title" must survive, so only the schemas beneath them are cleaned.
+                out[key] = {name: _clean_schema(sub) for name, sub in value.items()}
+            else:
+                out[key] = _clean_schema(value)
         kind = out.get("type")
         if isinstance(kind, list):  # ["integer", "null"] -> integer, nullable
             real = [k for k in kind if k != "null"]

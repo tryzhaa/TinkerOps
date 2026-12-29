@@ -54,8 +54,8 @@ ol.stages{{padding-left:1.5rem}} ol.stages li.current{{font-weight:700}}
 ol.stages li.done{{color:#2e7d32}} table{{border-collapse:collapse;width:100%}}
 td,th{{text-align:left;padding:.4rem;border-bottom:1px solid #ddd}}
 </style></head><body>
-<nav><a href="/events">Events</a> · <a href="/events/command">Describe an event</a>
-· <a href="/events/new">New event (form)</a> ·
+<nav><a href="/events">Events</a> · <a href="/events/command">Describe an event</a> ·
+<a href="/events/ideas">Ideas</a> · <a href="/events/new">New event (form)</a> ·
 <a href="/inbox">Inbox</a> · <a href="/me">My checklist</a> ·
 <a href="/me/assignments">My roles</a> · <a href="/metrics">Usage</a> ·
 <a href="/logout">Sign out</a></nav>
