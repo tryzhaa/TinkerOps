@@ -44,7 +44,15 @@ def run_loop(
             return out
         for call in result.tool_calls:
             out.calls.append(call)
-            history.append(Message("tool", _run_tool(tools, call), name=call.name))
+            history.append(
+                Message(
+                    "tool",
+                    _run_tool(tools, call),
+                    name=call.name,
+                    arguments=call.arguments,
+                    signature=call.signature,
+                )
+            )
     out.hit_step_limit = True
     return out
 

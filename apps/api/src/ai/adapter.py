@@ -19,6 +19,8 @@ class Message:
     role: str  # "system" | "user" | "assistant" | "tool"
     content: str
     name: str | None = None  # the tool, for role == "tool"
+    arguments: Mapping[str, Any] | None = None  # the call's arguments, for role == "tool"
+    signature: str | None = None  # the provider's opaque token for that call, to replay it
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ class ToolSpec:
 class ToolCall:
     name: str
     arguments: Mapping[str, Any]
+    signature: str | None = None  # opaque provider token that must accompany a replayed call
 
 
 @dataclass(frozen=True)

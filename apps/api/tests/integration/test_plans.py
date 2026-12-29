@@ -147,7 +147,7 @@ def test_a_planner_proposal_is_stored_with_its_source_and_prompt_version(db: Con
         ),
         {"a": artifact},
     ).one()
-    assert (row.s, row.pv, row.cs) == ("agent", "planner@1", "agent")
+    assert (row.s, row.pv, row.cs) == ("agent", "planner@2", "agent")
 
 
 def test_no_provider_means_a_rule_plan_not_an_error(db: Connection) -> None:
