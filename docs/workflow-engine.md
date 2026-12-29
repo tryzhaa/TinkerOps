@@ -44,6 +44,8 @@ Two properties worth stating plainly, because they are what make an agent safe h
 
 Re-planning after a brief change is in Staleness below.
 
+**Poster before portal [Decided 2026-12-29].** `portal_fill` waits on `render_poster_feed`, so the portal form is filled only once the poster has been made *and approved* (a render counts as done when its artifact is approved). Poster and portal used to run in parallel after the letter approval. Rule 5 of plan validation enforces it for any proposed plan, not only the default: a plan holding both tasks where the portal does not wait on the poster is discarded for the default plan. The stage numbers are labels; this order comes from dependencies. The portal job still stops before submit.
+
 ## Approval gates [Decided]
 1. An artifact version is created (by an agent, or by a user edit).
 2. An `approval` row is created `pending`. The lead is the only approver.

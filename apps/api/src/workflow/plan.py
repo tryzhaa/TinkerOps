@@ -112,7 +112,10 @@ def validate_plan(tasks: Sequence[PlannedTask], mode: EventMode) -> tuple[TaskTy
       1. no duplicate task types;
       2. every dependency names a task present in the same plan;
       3. the graph is acyclic;
-      4. the mode's required tasks are all present.
+      4. the mode's required tasks are all present;
+      5. the portal is filled only after the poster is made: when a plan has both
+         `portal_fill` and `render_poster_feed`, the first depends on the second
+         (decided 2026-12-29, docs/workflow-engine.md).
 
     Returns:
         Task types in topological order.
@@ -147,7 +150,36 @@ def validate_plan(tasks: Sequence[PlannedTask], mode: EventMode) -> tuple[TaskTy
             f"a {mode.value} event must include: {names}",
         )
 
+    _require_poster_before_portal(tasks)
     return _topological_order(tasks)
+
+
+def _requires(task_type: TaskType, needed: TaskType, tasks: Sequence[PlannedTask]) -> bool:
+    """Whether `task_type` waits on `needed`, directly or through other tasks."""
+    by_type = {t.task_type: t for t in tasks}
+    stack, seen = [task_type], set()
+    while stack:
+        current = by_type.get(stack.pop())
+        if current is None:
+            continue
+        for dep in current.depends_on:
+            if dep == needed:
+                return True
+            if dep not in seen:
+                seen.add(dep)
+                stack.append(dep)
+    return False
+
+
+def _require_poster_before_portal(tasks: Sequence[PlannedTask]) -> None:
+    present = {t.task_type for t in tasks}
+    if {TaskType.PORTAL_FILL, TaskType.RENDER_POSTER_FEED} <= present and not _requires(
+        TaskType.PORTAL_FILL, TaskType.RENDER_POSTER_FEED, tasks
+    ):
+        raise PlanValidationError(
+            "portal_before_poster",
+            "portal_fill must wait for render_poster_feed: the poster is made first",
+        )
 
 
 def _name(task_type: object) -> str:
@@ -220,8 +252,10 @@ def default_plan(mode: EventMode, event_type: EventType) -> tuple[PlannedTask, .
         ]
         gate = frozenset({TaskType.APPROVE_LETTER})
 
+    # The poster is made before the portal is filled (decided 2026-12-29): the form
+    # is filled with the poster already rendered, not in parallel with it.
     tasks += [
-        PlannedTask(TaskType.PORTAL_FILL, gate),
+        PlannedTask(TaskType.PORTAL_FILL, gate | {TaskType.RENDER_POSTER_FEED}),
         PlannedTask(TaskType.PORTAL_READBACK, frozenset({TaskType.PORTAL_FILL})),
         PlannedTask(TaskType.POSTER_BRIEF, gate),
     ]

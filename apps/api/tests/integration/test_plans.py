@@ -89,9 +89,10 @@ def test_approving_the_letter_cascades_through_the_gate_to_what_waited(db: Conne
     approvals.approve(db, CHAPTER_ID, letter, lead)
     state = statuses(db, event)
     assert (state["draft_letter"], state["approve_letter"]) == ("done", "done")
-    # Stage 1 and the letter render waited on the stage 0 gate; both are released.
-    assert state["render_letter"] == "ready" and state["portal_fill"] == "ready"
-    assert state["portal_readback"] == "pending"  # still waits on portal_fill
+    # The letter render and the poster brief waited on the stage 0 gate; both are released.
+    # The portal still waits: the poster is made first, so portal_fill needs the render.
+    assert state["render_letter"] == "ready" and state["poster_brief"] == "ready"
+    assert state["portal_fill"] == "pending" and state["portal_readback"] == "pending"
 
 
 def test_an_online_plan_has_no_letter_tasks(db: Connection) -> None:
@@ -101,7 +102,8 @@ def test_an_online_plan_has_no_letter_tasks(db: Connection) -> None:
     approvals.approve(db, CHAPTER_ID, approval, lead)
     state = statuses(db, event)
     assert "draft_letter" not in state and "render_letter" not in state
-    assert state["portal_fill"] == "ready"  # nothing gates stage 1 online
+    # Nothing gates the start online, but the portal waits for the poster to be made.
+    assert state["poster_brief"] == "ready" and state["portal_fill"] == "pending"
 
 
 def test_a_tampered_stored_plan_cannot_be_approved(db: Connection) -> None:
@@ -147,7 +149,7 @@ def test_a_planner_proposal_is_stored_with_its_source_and_prompt_version(db: Con
         ),
         {"a": artifact},
     ).one()
-    assert (row.s, row.pv, row.cs) == ("agent", "planner@2", "agent")
+    assert (row.s, row.pv, row.cs) == ("agent", "planner@3", "agent")
 
 
 def test_no_provider_means_a_rule_plan_not_an_error(db: Connection) -> None:

@@ -132,10 +132,42 @@ class TestDefaultPlan:
         brief = next(t for t in plan if t.task_type is TaskType.POSTER_BRIEF)
         assert TaskType.APPROVE_LETTER in brief.depends_on
 
-    def test_online_portal_fill_waits_on_nothing(self) -> None:
+    def test_online_portal_fill_waits_only_for_the_poster(self) -> None:
         plan = default_plan(EventMode.ONLINE, EventType.WORKSHOP)
         portal = next(t for t in plan if t.task_type is TaskType.PORTAL_FILL)
-        assert portal.depends_on == frozenset()
+        assert portal.depends_on == frozenset({TaskType.RENDER_POSTER_FEED})
+
+    @pytest.mark.parametrize("mode", list(EventMode))
+    def test_the_poster_is_made_before_the_portal_is_filled(self, mode: EventMode) -> None:
+        """Decided 2026-12-29: the form is filled with the poster already rendered."""
+        order = validate_plan(default_plan(mode, EventType.STUDY_JAM), mode)
+        assert order.index(TaskType.POSTER_BRIEF) < order.index(TaskType.RENDER_POSTER_FEED)
+        assert order.index(TaskType.RENDER_POSTER_FEED) < order.index(TaskType.PORTAL_FILL)
+        assert order.index(TaskType.PORTAL_FILL) < order.index(TaskType.PORTAL_READBACK)
+
+    def test_a_proposed_plan_with_the_portal_before_the_poster_is_rejected(self) -> None:
+        plan = list(default_plan(EventMode.ONLINE, EventType.TALK))
+        loose = [
+            PlannedTask(t.task_type, frozenset()) if t.task_type is TaskType.PORTAL_FILL else t
+            for t in plan
+        ]
+        with pytest.raises(PlanValidationError) as info:
+            validate_plan(loose, EventMode.ONLINE)
+        assert info.value.code == "portal_before_poster"
+
+    def test_waiting_for_the_poster_through_another_task_is_enough(self) -> None:
+        plan = [
+            PlannedTask(TaskType.CHECKLIST_SEED),
+            PlannedTask(TaskType.POSTER_BRIEF),
+            PlannedTask(TaskType.RENDER_POSTER_FEED, frozenset({TaskType.POSTER_BRIEF})),
+            PlannedTask(TaskType.PORTAL_READBACK, frozenset({TaskType.RENDER_POSTER_FEED})),
+            PlannedTask(TaskType.PORTAL_FILL, frozenset({TaskType.PORTAL_READBACK})),
+        ]
+        assert TaskType.PORTAL_FILL in validate_plan(plan, EventMode.ONLINE)
+
+    def test_a_plan_with_no_feed_poster_is_not_held_to_the_rule(self) -> None:
+        plan = [PlannedTask(TaskType.CHECKLIST_SEED), PlannedTask(TaskType.PORTAL_FILL)]
+        assert TaskType.PORTAL_FILL in validate_plan(plan, EventMode.ONLINE)
 
     def test_the_letter_is_approved_before_it_is_rendered(self) -> None:
         """A render is never spent on unapproved copy."""

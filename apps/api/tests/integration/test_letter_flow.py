@@ -312,16 +312,25 @@ def _claim(client, kind: str) -> dict:
             return job
 
 
-def _get_to_portal_values(client, people, engine) -> tuple[str, str]:
+def _get_to_portal_values(client, people, engine, helper_env) -> tuple[str, str]:
+    """The portal waits for the poster (2026-12-29), so make and render the poster first."""
     event = _create(client, people)
     _approve_next(client, event, engine)
     client.post(f"/approvals/{_pending(engine, event)['letter_text']}/approve")
+    assert "portal_values" not in _pending(engine, event)  # nothing filled yet
+    assert _tasks(engine, event)["portal_fill"] == "pending"
+    client.post(f"/approvals/{_pending(engine, event)['poster_brief']}/approve")
+    assert _drain_helper(client, helper_env) >= 1  # the poster (and letter) are rendered
+    assert "portal_values" not in _pending(engine, event)  # a rendered poster is not enough
+    client.post(f"/approvals/{_pending(engine, event)['poster_feed']}/approve")
     values = _pending(engine, event)["portal_values"]
     return event, values
 
 
-def test_the_portal_values_are_shown_for_approval_and_for_copying(client, people, engine) -> None:
-    event, values = _get_to_portal_values(client, people, engine)
+def test_the_portal_values_are_shown_for_approval_and_for_copying(
+    client, people, engine, helper_env
+) -> None:
+    event, values = _get_to_portal_values(client, people, engine, helper_env)
     review = client.get(f"/approvals/{values}").text
     assert "Event title" in review and "Git study jam" in review and "2099-01-15" in review
     page = client.get(f"/events/{event}/portal").text
@@ -332,7 +341,7 @@ def test_the_portal_values_are_shown_for_approval_and_for_copying(client, people
 def test_an_approved_portal_job_that_matches_finishes_the_task(
     client, people, engine, helper_env
 ) -> None:
-    event, values = _get_to_portal_values(client, people, engine)
+    event, values = _get_to_portal_values(client, people, engine, helper_env)
     client.post(f"/approvals/{values}/approve")
     assert _tasks(engine, event)["portal_readback"] == "blocked_on_helper"
     job = _claim(client, "portal_fill")
@@ -356,7 +365,7 @@ def test_an_approved_portal_job_that_matches_finishes_the_task(
 def test_a_mismatch_or_missing_submit_needs_the_lead(
     client, people, engine, helper_env, result, reason
 ) -> None:
-    event, values = _get_to_portal_values(client, people, engine)
+    event, values = _get_to_portal_values(client, people, engine, helper_env)
     client.post(f"/approvals/{values}/approve")
     job = _claim(client, "portal_fill")
     client.post(f"/helper/jobs/{job['id']}/done", headers=HEADERS, json=result)
@@ -373,9 +382,9 @@ def test_a_mismatch_or_missing_submit_needs_the_lead(
 
 
 def test_the_lead_can_register_by_hand_and_the_waiting_job_is_dropped(
-    client, people, engine
+    client, people, engine, helper_env
 ) -> None:
-    event, values = _get_to_portal_values(client, people, engine)
+    event, values = _get_to_portal_values(client, people, engine, helper_env)
     client.post(f"/approvals/{values}/approve")
     assert client.post(f"/events/{event}/portal/done").status_code == 303
     assert _tasks(engine, event)["portal_readback"] == "done"
